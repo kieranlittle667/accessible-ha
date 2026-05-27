@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+.pytest_cache/
+.coverage
+*.log
+
+# Never commit local authentication or instance-secret material.
+.env
+.env.*
+*.token
+*.tokens
+credentials.json
+auth.json
+secrets.json
+.accessible-ha/

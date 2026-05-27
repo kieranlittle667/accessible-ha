@@ -1,0 +1,91 @@
+"""Messages for documented Home Assistant WebSocket API capabilities."""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+def get_states(message_id: int) -> dict[str, Any]:
+    return {"id": message_id, "type": "get_states"}
+
+
+def subscribe_state_changes(message_id: int) -> dict[str, Any]:
+    return {"id": message_id, "type": "subscribe_events", "event_type": "state_changed"}
+
+
+def get_panels(message_id: int) -> dict[str, Any]:
+    """Return dashboard/panel discovery command documented by Home Assistant."""
+    return {"id": message_id, "type": "get_panels"}
+
+
+def get_services(message_id: int) -> dict[str, Any]:
+    return {"id": message_id, "type": "get_services"}
+
+
+def get_system_log(message_id: int) -> dict[str, Any]:
+    return {"id": message_id, "type": "system_log/list"}
+
+
+def list_lovelace_dashboards(message_id: int) -> dict[str, Any]:
+    return {"id": message_id, "type": "lovelace/dashboards/list"}
+
+
+def get_lovelace_configuration(
+    message_id: int, url_path: str | None
+) -> dict[str, Any]:
+    command: dict[str, Any] = {"id": message_id, "type": "lovelace/config"}
+    if url_path is not None:
+        command["url_path"] = url_path
+    return command
+
+
+def save_lovelace_configuration(
+    message_id: int, url_path: str | None, configuration: dict[str, object]
+) -> dict[str, Any]:
+    command: dict[str, Any] = {
+        "id": message_id,
+        "type": "lovelace/config/save",
+        "config": configuration,
+    }
+    if url_path is not None:
+        command["url_path"] = url_path
+    return command
+
+
+def get_entity_registry_display(message_id: int) -> dict[str, Any]:
+    return {"id": message_id, "type": "config/entity_registry/list_for_display"}
+
+
+def validate_automation_parts(
+    message_id: int,
+    *,
+    trigger: object | None = None,
+    condition: object | None = None,
+    action: object | None = None,
+) -> dict[str, Any]:
+    command: dict[str, Any] = {"id": message_id, "type": "validate_config"}
+    for name, value in (("trigger", trigger), ("condition", condition), ("action", action)):
+        if value is not None:
+            command[name] = value
+    return command
+
+
+def call_service(
+    message_id: int,
+    domain: str,
+    service: str,
+    *,
+    entity_id: str | None = None,
+    service_data: dict[str, object] | None = None,
+) -> dict[str, Any]:
+    command: dict[str, Any] = {
+        "id": message_id,
+        "type": "call_service",
+        "domain": domain,
+        "service": service,
+    }
+    if entity_id:
+        command["target"] = {"entity_id": entity_id}
+    if service_data:
+        command["service_data"] = service_data
+    return command

@@ -1,0 +1,305 @@
+import unittest
+from unittest.mock import Mock, patch
+
+import wx
+
+from accessible_ha.demo import DemoEntityController
+from accessible_ha.gui.main_frame import GLOBAL_HOTKEY_KEY, MainFrame, SAVED_INSTANCE_URL_KEY
+from accessible_ha.homeassistant.connection import ConnectionSettings
+from accessible_ha.homeassistant.live_controller import LiveEntityController
+from accessible_ha.models import ActivityEntry, Entity
+
+
+class MainFrameTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = wx.App(False)
+
+    def setUp(self) -> None:
+        self.config = MemoryConfig()
+
+    def test_main_navigation_uses_views_and_items_lists(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        self.assertEqual(frame.views.GetString(0), "Logbook")
+        self.assertIn("Lights", frame.views.GetStrings())
+        self.assertNotIn("System", frame.views.GetStrings())
+        self.assertNotIn("Scenes and scripts", frame.views.GetStrings())
+        self.assertEqual(
+            frame.views.GetStrings()[1:],
+            sorted(frame.views.GetStrings()[1:], key=str.casefold),
+        )
+        self.assertFalse(hasattr(frame, "notebook"))
+        frame.Destroy()
+
+    def test_logbook_is_initial_view_and_contains_activity_entries(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        self.assertIsInstance(frame.selected_item(), ActivityEntry)
+        self.assertEqual(frame.current_view(), "Logbook")
+        frame.Destroy()
+
+    def test_views_can_be_reordered_and_restored(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        frame.views.SetSelection(0)
+        frame.move_selected_view(1)
+        self.assertEqual(frame.views.GetString(1), "Logbook")
+        frame.Destroy()
+        restored = MainFrame(DemoEntityController(), self.config)
+        self.assertEqual(restored.views.GetString(1), "Logbook")
+        restored.Destroy()
+
+    def test_favourite_choice_is_saved_and_restored(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        entity = frame.entity_collection.in_domains("fan")[0]
+        frame.set_favourite(entity, True)
+        frame.Destroy()
+        restored = MainFrame(DemoEntityController(), self.config)
+        self.assertIn("Bedroom fan", [item.name for item in restored.entity_collection.favorites()])
+        restored.Destroy()
+
+    def test_live_logbook_polling_runs_only_on_logbook(self) -> None:
+        client = DummyClient()
+        controller = LiveEntityController(client)
+        controller.refresh()
+        frame = MainFrame(controller, self.config)
+        frame.go_to_view(frame.view_order.index("Logbook"))
+        self.assertTrue(frame.logbook_timer.IsRunning())
+        self.assertEqual(frame.logbook_timer.GetInterval(), 10_000)
+        frame.go_to_view(frame.view_order.index("All entities"))
+        self.assertFalse(frame.logbook_timer.IsRunning())
+        frame.Destroy()
+
+    @patch("accessible_ha.gui.main_frame.threading.Thread")
+    def test_logbook_timer_queues_background_refresh_without_network_work_in_ui_handler(
+        self, thread
+    ) -> None:
+        client = DummyClient()
+        controller = LiveEntityController(client)
+        controller.refresh()
+        frame = MainFrame(controller, self.config)
+        controller.refresh_activity = Mock()
+        frame.on_logbook_timer(None)
+        thread.assert_called_once()
+        thread.return_value.start.assert_called_once_with()
+        controller.refresh_activity.assert_not_called()
+        frame.Destroy()
+
+    def test_item_typeahead_accumulates_letters_for_prefix_navigation(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        frame.item_list.Set(["Alpha", "Met Office", "Thermostat"])
+        frame._select_by_typeahead(frame.item_list, "m", now=1.0)
+        frame._select_by_typeahead(frame.item_list, "e", now=1.1)
+        frame._select_by_typeahead(frame.item_list, "t", now=1.2)
+        self.assertEqual(frame.item_list.GetStringSelection(), "Met Office")
+        frame.Destroy()
+
+    def test_repeated_single_letter_cycles_matching_items(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        frame.item_list.Set(["Map", "Met Office", "Music", "Thermostat"])
+        frame._select_by_typeahead(frame.item_list, "m", now=1.0)
+        self.assertEqual(frame.item_list.GetStringSelection(), "Map")
+        frame._select_by_typeahead(frame.item_list, "m", now=1.1)
+        self.assertEqual(frame.item_list.GetStringSelection(), "Met Office")
+        frame._select_by_typeahead(frame.item_list, "m", now=1.2)
+        self.assertEqual(frame.item_list.GetStringSelection(), "Music")
+        frame._select_by_typeahead(frame.item_list, "m", now=1.3)
+        self.assertEqual(frame.item_list.GetStringSelection(), "Map")
+        frame.Destroy()
+
+    def test_typeahead_prefix_does_not_carry_between_lists(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        frame.views.Set(["Media players"])
+        frame._select_by_typeahead(frame.views, "m", now=1.0)
+        frame.item_list.Set(["Met Office"])
+        frame._select_by_typeahead(frame.item_list, "m", now=1.1)
+        self.assertEqual(frame.item_list.GetStringSelection(), "Met Office")
+        frame.Destroy()
+
+    def test_primary_action_executes_first_operating_action_without_dialog(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        entity = frame.entity_collection.in_domains("light")[0]
+        frame.items = [entity]
+        frame.item_list.Set([entity.spoken_label()])
+        frame.item_list.SetSelection(0)
+        with patch.object(frame, "execute_entity_action") as execute:
+            frame.on_primary_action(None)
+        execute.assert_called_once_with(entity, "Turn off")
+        frame.Destroy()
+
+    def test_secondary_action_opens_first_adjustable_control(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        entity = frame.entity_collection.in_domains("media_player")[0]
+        frame.items = [entity]
+        frame.item_list.Set([entity.spoken_label()])
+        frame.item_list.SetSelection(0)
+        with patch.object(frame, "show_secondary_control") as show:
+            frame.on_secondary_action(None)
+        self.assertEqual(show.call_args.args[0], entity)
+        self.assertEqual(show.call_args.args[1].action, "Set volume")
+        frame.Destroy()
+
+    def test_actions_menu_reflects_selected_entity_actions(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        entity = frame.entity_collection.in_domains("media_player")[0]
+        frame.items = [entity]
+        frame.item_list.Set([entity.spoken_label()])
+        frame.item_list.SetSelection(0)
+        frame.on_selection(None)
+        self.assertEqual(frame.primary_menu_item.GetItemLabelText(), entity.primary_action())
+        self.assertEqual(frame.secondary_menu_item.GetItemLabelText(), "Set volume")
+        self.assertTrue(frame.secondary_menu_item.IsEnabled())
+        frame.Destroy()
+
+    def test_actions_menu_disables_secondary_action_for_logbook_entry(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        frame.go_to_view(frame.view_order.index("Logbook"))
+        frame.on_selection(None)
+        self.assertEqual(frame.primary_menu_item.GetItemLabelText(), "View details")
+        self.assertEqual(frame.secondary_menu_item.GetItemLabelText(), "No secondary control")
+        self.assertFalse(frame.secondary_menu_item.IsEnabled())
+        frame.Destroy()
+
+    def test_shift_enter_uses_secondary_and_space_uses_primary(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        with (
+            patch.object(frame, "on_secondary_action") as secondary,
+            patch.object(frame, "on_primary_action") as primary,
+        ):
+            shifted_enter = Mock()
+            shifted_enter.GetKeyCode.return_value = wx.WXK_RETURN
+            shifted_enter.ShiftDown.return_value = True
+            frame.on_item_key(shifted_enter)
+            space = Mock()
+            space.GetKeyCode.return_value = wx.WXK_SPACE
+            space.ControlDown.return_value = False
+            space.AltDown.return_value = False
+            frame.on_item_key(space)
+        secondary.assert_called_once_with(None)
+        primary.assert_called_once_with(None)
+        frame.Destroy()
+
+    def test_shift_f10_and_applications_key_open_more_actions(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        with patch.object(frame, "on_item_context_menu") as context:
+            shifted_f10 = Mock()
+            shifted_f10.GetKeyCode.return_value = wx.WXK_F10
+            shifted_f10.ShiftDown.return_value = True
+            frame.on_item_key(shifted_f10)
+            applications = Mock()
+            applications.GetKeyCode.return_value = wx.WXK_WINDOWS_MENU
+            applications.ShiftDown.return_value = False
+            frame.on_item_key(applications)
+        self.assertEqual(context.call_count, 2)
+        frame.Destroy()
+
+    def test_entity_domain_view_is_alphabetical_and_can_be_hidden(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        frame.go_to_view(frame.view_order.index("Lights"))
+        names = [item.name for item in frame.items]
+        self.assertEqual(names, sorted(names, key=str.casefold))
+        frame.hidden_domains.add("fan")
+        frame._save_hidden_domains()
+        frame.rebuild_view_list()
+        self.assertNotIn("Fans", frame.views.GetStrings())
+        frame.Destroy()
+        restored = MainFrame(DemoEntityController(), self.config)
+        self.assertNotIn("Fans", restored.views.GetStrings())
+        restored.Destroy()
+
+    def test_launch_focus_is_applied_to_views_list(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        frame.Show()
+        frame.activate_initial_focus()
+        self.assertIs(wx.Window.FindFocus(), frame.views)
+        frame.Destroy()
+
+    def test_successful_connection_saves_address_without_storing_token_in_config(self) -> None:
+        credentials = DummyCredentialStore()
+        frame = MainFrame(DemoEntityController(), self.config, credentials)
+        client = DummyClient([Entity("light.hall", "Hall light", "on")])
+        with patch("accessible_ha.gui.main_frame.HomeAssistantRestClient", return_value=client):
+            connected = frame._connect_live(
+                ConnectionSettings.create("https://ha.example"),
+                "saved-in-vault-only",
+                announce=False,
+            )
+        self.assertTrue(connected)
+        self.assertEqual(self.config.Read(SAVED_INSTANCE_URL_KEY), "https://ha.example")
+        self.assertNotIn("saved-in-vault-only", self.config.values.values())
+        self.assertEqual(credentials.saved_token, ("https://ha.example", "saved-in-vault-only"))
+        frame.Destroy()
+
+    def test_saved_connection_reconnects_using_vaulted_token(self) -> None:
+        self.config.Write(SAVED_INSTANCE_URL_KEY, "https://ha.example")
+        credentials = DummyCredentialStore("vaulted-token")
+        frame = MainFrame(DemoEntityController(), self.config, credentials)
+        client = DummyClient([Entity("light.hall", "Hall light", "on")])
+        with patch("accessible_ha.gui.main_frame.HomeAssistantRestClient", return_value=client):
+            frame.restore_saved_connection()
+        self.assertIsInstance(frame.controller, LiveEntityController)
+        self.assertEqual(credentials.loaded_url, "https://ha.example")
+        self.assertEqual(frame.instance_label.GetLabel(), "Instance: https://ha.example")
+        frame.Destroy()
+
+    def test_global_hotkey_registration_uses_saved_shortcut_and_can_raise_window(self) -> None:
+        self.config.Write(GLOBAL_HOTKEY_KEY, "Ctrl+Alt+H")
+        with patch.object(MainFrame, "RegisterHotKey", return_value=True) as register:
+            frame = MainFrame(DemoEntityController(), self.config)
+        register.assert_called_once_with(frame.global_hotkey_id, wx.MOD_CONTROL | wx.MOD_ALT, ord("H"))
+        self.assertTrue(frame.global_hotkey_registered)
+        with (
+            patch.object(frame, "IsIconized", return_value=True),
+            patch.object(frame, "Iconize") as iconize,
+            patch.object(frame, "Raise") as raise_window,
+            patch("accessible_ha.gui.main_frame.wx.CallAfter") as call_after,
+        ):
+            frame.on_global_hotkey(None)
+        iconize.assert_called_once_with(False)
+        raise_window.assert_called_once_with()
+        call_after.assert_called_once_with(frame.activate_initial_focus)
+        with patch.object(frame, "UnregisterHotKey") as unregister:
+            frame.on_close(Mock())
+        unregister.assert_called_once_with(frame.global_hotkey_id)
+        frame.Destroy()
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class MemoryConfig:
+    def __init__(self) -> None:
+        self.values: dict[str, str] = {}
+
+    def Read(self, key: str, default: str = "") -> str:
+        return self.values.get(key, default)
+
+    def Write(self, key: str, value: str) -> None:
+        self.values[key] = value
+
+    def Flush(self) -> None:
+        pass
+
+
+class DummyClient:
+    def __init__(self, states=None) -> None:
+        self._states = states or []
+
+    def states(self):
+        return self._states
+
+    def logbook(self):
+        return []
+
+
+class DummyCredentialStore:
+    def __init__(self, loaded_token=None) -> None:
+        self.loaded_token = loaded_token
+        self.loaded_url = None
+        self.saved_token = None
+
+    def load_api_token(self, instance_url):
+        self.loaded_url = instance_url
+        return self.loaded_token
+
+    def save_api_token(self, instance_url, token):
+        self.saved_token = (instance_url, token)

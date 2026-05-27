@@ -1,0 +1,104 @@
+import json
+import unittest
+from unittest.mock import patch
+
+from accessible_ha.homeassistant.connection import ConnectionSettings
+from accessible_ha.homeassistant.rest_client import HomeAssistantRestClient
+
+
+class _Response:
+    def __init__(self, payload: object) -> None:
+        self.payload = payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return json.dumps(self.payload).encode("utf-8")
+
+
+class RestClientTests(unittest.TestCase):
+    def test_logbook_maps_activity_entries(self) -> None:
+        client = HomeAssistantRestClient(
+            ConnectionSettings.create("https://ha.example"), "token"
+        )
+        payload = [
+            {
+                "when": "2026-05-26T09:00:00+00:00",
+                "name": "Front door",
+                "state": "unlocked",
+                "entity_id": "lock.front_door",
+                "domain": "lock",
+            }
+        ]
+        with patch(
+            "accessible_ha.homeassistant.rest_client.urlopen",
+            return_value=_Response(payload),
+        ):
+            entries = client.logbook()
+        self.assertEqual(entries[0].name, "Front door")
+        self.assertEqual(entries[0].message, "unlocked")
+        self.assertEqual(entries[0].entity_id, "lock.front_door")
+        self.assertEqual(entries[0].raw["state"], "unlocked")
+
+    def test_developer_action_calls_arbitrary_service_with_json_data(self) -> None:
+        client = HomeAssistantRestClient(ConnectionSettings.create("https://ha.example"), "token")
+        with patch.object(client, "_request", return_value=[]) as request:
+            client.call_developer_action("light", "turn_on", {"entity_id": "light.hall"})
+        request.assert_called_once_with(
+            "POST", "/api/services/light/turn_on", {"entity_id": "light.hall"}
+        )
+
+    def test_states_and_events_developer_operations_use_documented_routes(self) -> None:
+        client = HomeAssistantRestClient(ConnectionSettings.create("https://ha.example"), "token")
+        with patch.object(client, "_request", return_value={}) as request:
+            client.set_state("sensor.test", "42", {"friendly_name": "Test"})
+            client.fire_event("accessible_test", {"source": "desktop"})
+        self.assertEqual(
+            request.call_args_list[0].args,
+            ("POST", "/api/states/sensor.test", {"state": "42", "attributes": {"friendly_name": "Test"}}),
+        )
+        self.assertEqual(
+            request.call_args_list[1].args,
+            ("POST", "/api/events/accessible_test", {"source": "desktop"}),
+        )
+
+    def test_ui_configuration_route_can_load_and_save_automation_json(self) -> None:
+        client = HomeAssistantRestClient(ConnectionSettings.create("https://ha.example"), "token")
+        with patch.object(client, "_request", return_value={}) as request:
+            client.ui_configuration("automation", "entry-id")
+            client.save_ui_configuration("automation", "entry-id", {"alias": "Entry"})
+        self.assertEqual(
+            request.call_args_list[0].args,
+            ("GET", "/api/config/automation/config/entry-id"),
+        )
+        self.assertEqual(
+            request.call_args_list[1].args,
+            ("POST", "/api/config/automation/config/entry-id", {"alias": "Entry"}),
+        )
+
+    def test_system_information_uses_config_route(self) -> None:
+        client = HomeAssistantRestClient(ConnectionSettings.create("https://ha.example"), "token")
+        with patch.object(client, "_request", return_value={"version": "2026.5"}) as request:
+            self.assertEqual(client.system_information(), {"version": "2026.5"})
+        request.assert_called_once_with("GET", "/api/config")
+
+    def test_action_descriptions_load_through_websocket(self) -> None:
+        client = HomeAssistantRestClient(ConnectionSettings.create("https://ha.example"), "token")
+        with patch.object(client, "websocket_command", return_value={"light": {}}) as command:
+            self.assertEqual(client.action_descriptions(), {"light": {}})
+        command.assert_called_once_with({"id": 1, "type": "get_services"})
+
+    def test_system_log_loads_through_websocket(self) -> None:
+        client = HomeAssistantRestClient(ConnectionSettings.create("https://ha.example"), "token")
+        entries = [{"level": "ERROR", "message": ["Failed"]}]
+        with patch.object(client, "websocket_command", return_value=entries) as command:
+            self.assertEqual(client.system_log(), entries)
+        command.assert_called_once_with({"id": 1, "type": "system_log/list"})
+
+
+if __name__ == "__main__":
+    unittest.main()

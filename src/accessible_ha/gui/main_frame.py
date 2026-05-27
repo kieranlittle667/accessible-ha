@@ -1,0 +1,812 @@
+"""Main native frame: view navigation, content list, and restrained output."""
+
+from __future__ import annotations
+
+import threading
+import time
+
+import wx
+
+from accessible_ha.accessibility.speech import ScreenReaderOutput
+from accessible_ha.administration import DemoAdministrationController, LiveAdministrationController
+from accessible_ha.demo import DemoEntityController
+from accessible_ha.gui.administration import AdministrationDialog, LiveAdministrationDialog
+from accessible_ha.gui.developer import DeveloperToolsDialog
+from accessible_ha.gui.dialogs import ConnectionDialog, EntityDetailsDialog, SecondaryControlDialog
+from accessible_ha.gui.settings import HotkeyValidationError, SettingsDialog, parse_global_hotkey
+from accessible_ha.homeassistant.connection import ConnectionSettings, ConnectionValidationError
+from accessible_ha.homeassistant.live_controller import LiveEntityController
+from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError, HomeAssistantRestClient
+from accessible_ha.models import ActivityEntry, Entity, EntityCollection, domain_view_label, sort_activity
+from accessible_ha.security.credential_store import CredentialStore, CredentialStoreUnavailable
+
+
+CORE_VIEW_LABELS = (
+    "Logbook",
+    "Favourites",
+    "Areas",
+    "All entities",
+)
+VIEW_LABELS = CORE_VIEW_LABELS
+VIEW_ORDER_KEY = "view_order_v2"
+HIDDEN_DOMAINS_KEY = "hidden_domains"
+FAVOURITE_ENTITIES_KEY = "favourite_entities"
+SAVED_INSTANCE_URL_KEY = "saved_instance_url"
+SAVED_ALLOW_INSECURE_LOCAL_KEY = "saved_allow_insecure_local"
+GLOBAL_HOTKEY_KEY = "global_hotkey"
+LOGBOOK_POLL_INTERVAL_MS = 10_000
+TYPEAHEAD_RESET_SECONDS = 1.0
+
+
+class MainFrame(wx.Frame):
+    def __init__(self, controller: DemoEntityController, config=None, credentials=None) -> None:
+        super().__init__(None, title="Accessible Home Assistant", size=(900, 640))
+        self.controller = controller
+        self.administration = DemoAdministrationController()
+        self.credentials = credentials or CredentialStore()
+        self.speech = ScreenReaderOutput()
+        self.pending_announcement: wx.CallLater | None = None
+        self.search_query = ""
+        self.typeahead_text = ""
+        self.typeahead_last_at: float | None = None
+        self.typeahead_target: wx.ListBox | None = None
+        self.items: list[Entity | ActivityEntry] = []
+        self.config = config or wx.Config("Accessible Home Assistant")
+        self.global_hotkey_text = self.config.Read(GLOBAL_HOTKEY_KEY, "")
+        self.global_hotkey_id = wx.NewIdRef()
+        self.global_hotkey_registered = False
+        self.hidden_domains = self._load_hidden_domains()
+        self.entity_collection = self.controller.refresh()
+        self.favourite_entity_ids = self._load_favourite_entities()
+        self._apply_favourites()
+        self.domain_views: dict[str, str] = {}
+        self.view_order = self._load_view_order(self._available_views())
+        self.Center()
+        self._build_ui()
+        self._build_menu()
+        self._bind_events()
+        self.Bind(wx.EVT_CLOSE, self.on_close)
+        self.logbook_timer = wx.Timer(self)
+        self.logbook_refresh_in_progress = False
+        self.closing = False
+        self.Bind(wx.EVT_TIMER, self.on_logbook_timer, self.logbook_timer)
+        self.Bind(wx.EVT_HOTKEY, self.on_global_hotkey, id=self.global_hotkey_id)
+        self.refresh_views()
+        self._update_logbook_polling()
+        self.status_bar.SetStatusText("Demo mode. Connect to Home Assistant is not active yet.")
+        hotkey_status = self._apply_global_hotkey(self.global_hotkey_text)
+        if self.global_hotkey_text and not self.global_hotkey_registered:
+            self.status_bar.SetStatusText(hotkey_status)
+        self.views.SetFocus()
+
+    def activate_initial_focus(self) -> None:
+        """Focus a real child after the native top-level window is visible."""
+        self.Raise()
+        self.views.SetFocus()
+
+    def _build_ui(self) -> None:
+        panel = wx.Panel(self)
+        outer = wx.BoxSizer(wx.VERTICAL)
+        self.instance_label = wx.StaticText(panel, label="Instance: Demo home")
+        outer.Add(self.instance_label, 0, wx.ALL, 8)
+
+        columns = wx.BoxSizer(wx.HORIZONTAL)
+        view_column = wx.BoxSizer(wx.VERTICAL)
+        view_column.Add(wx.StaticText(panel, label="&Views:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 8)
+        self.views = wx.ListBox(panel, choices=list(self.view_order), style=wx.LB_SINGLE)
+        self.views.SetName("Views")
+        self.views.SetSelection(0)
+        view_column.Add(self.views, 1, wx.ALL | wx.EXPAND, 8)
+        columns.Add(view_column, 0, wx.EXPAND)
+
+        item_column = wx.BoxSizer(wx.VERTICAL)
+        item_column.Add(wx.StaticText(panel, label="&Items:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 8)
+        self.item_list = wx.ListBox(panel, style=wx.LB_SINGLE)
+        self.item_list.SetName("Items")
+        item_column.Add(self.item_list, 1, wx.ALL | wx.EXPAND, 8)
+        columns.Add(item_column, 1, wx.EXPAND)
+        outer.Add(columns, 1, wx.EXPAND)
+        panel.SetSizer(outer)
+        self.status_bar = self.CreateStatusBar()
+
+    def _build_menu(self) -> None:
+        bar = wx.MenuBar()
+        application = wx.Menu()
+        connect = application.Append(-1, "Connect to Home Assistant...\tCtrl+Shift+C")
+        refresh = application.Append(-1, "Refresh\tF5")
+        application.AppendSeparator()
+        exit_item = application.Append(wx.ID_EXIT, "Exit\tAlt+X")
+        self.Bind(wx.EVT_MENU, self.on_connect, connect)
+        self.Bind(wx.EVT_MENU, self.on_refresh, refresh)
+        self.Bind(wx.EVT_MENU, lambda _event: self.Close(), exit_item)
+        bar.Append(application, "&Application")
+
+        navigation = wx.Menu()
+        self.view_menu_items: list[wx.MenuItem] = []
+        for index, label in enumerate(self.view_order):
+            shortcut = f"\tCtrl+{index + 1}" if index < 9 else ""
+            item = navigation.Append(-1, f"{label}{shortcut}")
+            self.Bind(wx.EVT_MENU, lambda _event, view=index: self.go_to_view(view), item)
+            self.view_menu_items.append(item)
+        navigation.AppendSeparator()
+        move_up = navigation.Append(-1, "Move selected view up\tAlt+Up")
+        move_down = navigation.Append(-1, "Move selected view down\tAlt+Down")
+        self.Bind(wx.EVT_MENU, lambda _event: self.move_selected_view(-1), move_up)
+        self.Bind(wx.EVT_MENU, lambda _event: self.move_selected_view(1), move_down)
+        navigation.AppendSeparator()
+        find = navigation.Append(-1, "Find entities...\tCtrl+F")
+        self.Bind(wx.EVT_MENU, self.on_find, find)
+        settings = navigation.Append(-1, "Settings...\tCtrl+,")
+        self.Bind(wx.EVT_MENU, self.on_view_settings, settings)
+        bar.Append(navigation, "&Navigation")
+
+        actions = wx.Menu()
+        self.primary_menu_item = actions.Append(-1, "No item selected\tReturn")
+        self.secondary_menu_item = actions.Append(
+            -1, "No secondary control\tShift+Return"
+        )
+        more = actions.Append(-1, "More actions...\tShift+F10")
+        self.Bind(wx.EVT_MENU, self.on_primary_action, self.primary_menu_item)
+        self.Bind(wx.EVT_MENU, self.on_secondary_action, self.secondary_menu_item)
+        self.Bind(wx.EVT_MENU, self.on_item_context_menu, more)
+        bar.Append(actions, "A&ctions")
+
+        administration = wx.Menu()
+        administration_centre = administration.Append(
+            -1, "Administration centre...\tCtrl+Shift+A"
+        )
+        developer_tools = administration.Append(
+            -1, "Developer tools...\tCtrl+Shift+D"
+        )
+        self.Bind(wx.EVT_MENU, self.on_administration, administration_centre)
+        self.Bind(wx.EVT_MENU, self.on_developer_tools, developer_tools)
+        bar.Append(administration, "Ad&ministration")
+        self.SetMenuBar(bar)
+        self.update_action_menu()
+
+    def _bind_events(self) -> None:
+        self.views.Bind(wx.EVT_LISTBOX, self.on_view_changed)
+        self.views.Bind(wx.EVT_LISTBOX_DCLICK, self.on_open_view)
+        self.views.Bind(wx.EVT_CHAR_HOOK, self.on_view_key)
+        self.item_list.Bind(wx.EVT_LISTBOX_DCLICK, self.on_primary_action)
+        self.item_list.Bind(wx.EVT_CHAR_HOOK, self.on_item_key)
+        self.item_list.Bind(wx.EVT_LISTBOX, self.on_selection)
+        self.item_list.Bind(wx.EVT_CONTEXT_MENU, self.on_item_context_menu)
+
+    def current_view(self) -> str:
+        return self.views.GetStringSelection()
+
+    def _available_views(self) -> list[str]:
+        self.domain_views = {
+            domain_view_label(domain): domain
+            for domain in self.entity_collection.domains()
+            if domain not in self.hidden_domains
+        }
+        other = set(CORE_VIEW_LABELS[1:]) | set(self.domain_views)
+        return ["Logbook", *sorted(other, key=str.casefold)]
+
+    def _load_view_order(self, available: list[str]) -> list[str]:
+        saved = self.config.Read(VIEW_ORDER_KEY, "")
+        saved_order = saved.split("|") if saved else []
+        ordered = [label for label in saved_order if label in available]
+        ordered.extend(label for label in available if label not in ordered)
+        return ordered or available
+
+    def _load_hidden_domains(self) -> set[str]:
+        saved = self.config.Read(HIDDEN_DOMAINS_KEY, "")
+        return {domain for domain in saved.split("|") if domain}
+
+    def _save_hidden_domains(self) -> None:
+        self.config.Write(HIDDEN_DOMAINS_KEY, "|".join(sorted(self.hidden_domains)))
+        self.config.Flush()
+
+    def _load_favourite_entities(self) -> set[str]:
+        saved = self.config.Read(FAVOURITE_ENTITIES_KEY, "__default__")
+        if saved == "__default__":
+            return {
+                entity.entity_id
+                for entity in self.entity_collection.all()
+                if entity.favorite
+            }
+        return {entity_id for entity_id in saved.split("|") if entity_id}
+
+    def _save_favourite_entities(self) -> None:
+        self.config.Write(
+            FAVOURITE_ENTITIES_KEY,
+            "|".join(sorted(self.favourite_entity_ids)),
+        )
+        self.config.Flush()
+
+    def _apply_favourites(self) -> None:
+        for entity in self.entity_collection.all():
+            entity.favorite = entity.entity_id in self.favourite_entity_ids
+
+    def _save_view_order(self) -> None:
+        self.config.Write(VIEW_ORDER_KEY, "|".join(self.view_order))
+        self.config.Flush()
+
+    def _apply_global_hotkey(self, text: str) -> str:
+        if self.global_hotkey_registered:
+            self.UnregisterHotKey(self.global_hotkey_id)
+            self.global_hotkey_registered = False
+        try:
+            normalized, binding = parse_global_hotkey(text)
+        except HotkeyValidationError as error:
+            self.global_hotkey_text = ""
+            return f"Global show hotkey disabled: {error}"
+        self.global_hotkey_text = normalized
+        if binding is None:
+            return "Global show hotkey disabled."
+        modifiers, keycode = binding
+        try:
+            self.global_hotkey_registered = self.RegisterHotKey(
+                self.global_hotkey_id, modifiers, keycode
+            )
+        except (NotImplementedError, RuntimeError):
+            self.global_hotkey_registered = False
+        if self.global_hotkey_registered:
+            return f"Global show hotkey active: {normalized}."
+        return f"Could not register global hotkey {normalized}; it may already be in use."
+
+    def on_global_hotkey(self, _event: wx.HotkeyEvent) -> None:
+        if self.IsIconized():
+            self.Iconize(False)
+        if not self.IsShown():
+            self.Show()
+        self.Raise()
+        wx.CallAfter(self.activate_initial_focus)
+
+    def _save_connection_location(self, settings: ConnectionSettings) -> None:
+        self.config.Write(SAVED_INSTANCE_URL_KEY, settings.base_url)
+        self.config.Write(
+            SAVED_ALLOW_INSECURE_LOCAL_KEY,
+            "1" if settings.base_url.startswith("http://") else "0",
+        )
+        self.config.Flush()
+
+    def _saved_connection_settings(self) -> ConnectionSettings | None:
+        base_url = self.config.Read(SAVED_INSTANCE_URL_KEY, "").strip()
+        if not base_url:
+            return None
+        allow_insecure = self.config.Read(SAVED_ALLOW_INSECURE_LOCAL_KEY, "0") == "1"
+        try:
+            return ConnectionSettings.create(base_url, allow_insecure_local=allow_insecure)
+        except ConnectionValidationError:
+            return None
+
+    def rebuild_view_list(self, preferred_view: str | None = None) -> None:
+        self.view_order = self._load_view_order(self._available_views())
+        self.views.Set(self.view_order)
+        selected = (
+            self.view_order.index(preferred_view)
+            if preferred_view in self.view_order
+            else 0
+        )
+        self.views.SetSelection(selected)
+        self._build_menu()
+
+    def selected_item(self) -> Entity | ActivityEntry | None:
+        selection = self.item_list.GetSelection()
+        if selection == wx.NOT_FOUND or selection >= len(self.items):
+            return None
+        return self.items[selection]
+
+    def update_action_menu(self) -> None:
+        item = self.selected_item()
+        primary_label = "No item selected"
+        primary_enabled = False
+        secondary_label = "No secondary control"
+        secondary_enabled = False
+        if isinstance(item, Entity):
+            primary_label = item.primary_action()
+            primary_enabled = True
+            control = item.secondary_control()
+            if control is not None:
+                secondary_label = control.action
+                secondary_enabled = True
+        elif isinstance(item, ActivityEntry):
+            primary_label = "View details"
+            primary_enabled = True
+        self.primary_menu_item.SetItemLabel(f"{primary_label}\tReturn")
+        self.primary_menu_item.Enable(primary_enabled)
+        self.secondary_menu_item.SetItemLabel(f"{secondary_label}\tShift+Return")
+        self.secondary_menu_item.Enable(secondary_enabled)
+
+    def refresh_views(self) -> None:
+        selected = self.selected_item()
+        selected_key = getattr(selected, "entity_id", None)
+        entities = self.entity_collection
+        view = self.current_view()
+        if view == "Favourites":
+            self.items = entities.favorites()
+        elif view == "Areas":
+            self.items = entities.grouped_by_area()
+        elif view == "All entities":
+            self.items = entities.search(self.search_query)
+        elif view in self.domain_views:
+            self.items = entities.in_domains(self.domain_views[view])
+        else:
+            try:
+                self.items = sort_activity(self.controller.activity())
+            except HomeAssistantRequestError as error:
+                self.items = []
+                self.status_bar.SetStatusText(str(error))
+        labels = []
+        for item in self.items:
+            if isinstance(item, Entity) and view == "Areas":
+                labels.append(f"{item.area}: {item.spoken_label()}")
+            else:
+                labels.append(item.spoken_label())
+        self.item_list.Freeze()
+        try:
+            self.item_list.Set(labels)
+            if self.items:
+                selection = next(
+                    (
+                        index
+                        for index, item in enumerate(self.items)
+                        if getattr(item, "entity_id", None) == selected_key
+                    ),
+                    0,
+                )
+                self.item_list.SetSelection(selection)
+        finally:
+            self.item_list.Thaw()
+        self.update_action_menu()
+
+    def go_to_view(self, index: int) -> None:
+        self.views.SetSelection(index)
+        self.refresh_views()
+        self._update_logbook_polling()
+        self.item_list.SetFocus()
+
+    def move_selected_view(self, direction: int) -> None:
+        index = self.views.GetSelection()
+        target = index + direction
+        if index == wx.NOT_FOUND or target < 0 or target >= len(self.view_order):
+            return
+        self.view_order[index], self.view_order[target] = (
+            self.view_order[target],
+            self.view_order[index],
+        )
+        self.views.Set(self.view_order)
+        self.views.SetSelection(target)
+        for shortcut, item in enumerate(self.view_menu_items, start=1):
+            accelerator = f"\tCtrl+{shortcut}" if shortcut <= 9 else ""
+            item.SetItemLabel(f"{self.view_order[shortcut - 1]}{accelerator}")
+        self._save_view_order()
+        self.refresh_views()
+        self.views.SetFocus()
+        self.status_bar.SetStatusText(
+            f"{self.current_view()} moved to position {target + 1}."
+        )
+
+    def on_view_changed(self, _event: wx.CommandEvent) -> None:
+        self.refresh_views()
+        self._update_logbook_polling()
+
+    def on_open_view(self, _event: wx.CommandEvent) -> None:
+        self.refresh_views()
+        self.item_list.SetFocus()
+
+    def on_view_key(self, event: wx.KeyEvent) -> None:
+        if event.AltDown() and event.GetKeyCode() == wx.WXK_UP:
+            self.move_selected_view(-1)
+            return
+        if event.AltDown() and event.GetKeyCode() == wx.WXK_DOWN:
+            self.move_selected_view(1)
+            return
+        if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
+            self.on_open_view(event)
+            return
+        if self._handle_typeahead_key(event, self.views):
+            return
+        event.Skip()
+
+    def on_selection(self, _event: wx.CommandEvent) -> None:
+        item = self.selected_item()
+        self.update_action_menu()
+        if isinstance(item, Entity):
+            control = item.secondary_control()
+            secondary = control.action if control is not None else "no secondary control"
+            self.status_bar.SetStatusText(
+                f"{item.spoken_label()}. Enter: {item.primary_action()}. "
+                f"Shift Enter: {secondary}. Shift F10: more actions."
+            )
+        elif item:
+            self.status_bar.SetStatusText(f"{item.spoken_label()}. Press Enter for details.")
+
+    def on_item_key(self, event: wx.KeyEvent) -> None:
+        if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
+            if event.ShiftDown():
+                self.on_secondary_action(None)
+            else:
+                self.on_primary_action(None)
+            return
+        if event.GetKeyCode() == wx.WXK_SPACE and not event.ControlDown() and not event.AltDown():
+            self.on_primary_action(None)
+            return
+        if (
+            event.GetKeyCode() == wx.WXK_F10 and event.ShiftDown()
+            or event.GetKeyCode() == getattr(wx, "WXK_WINDOWS_MENU", -1)
+        ):
+            self.on_item_context_menu(None)
+            return
+        if self._handle_typeahead_key(event, self.item_list):
+            return
+        event.Skip()
+
+    def _handle_typeahead_key(self, event: wx.KeyEvent, target: wx.ListBox) -> bool:
+        if event.ControlDown() or event.AltDown() or event.MetaDown():
+            return False
+        key = event.GetUnicodeKey()
+        if key == wx.WXK_NONE or key < 32:
+            return False
+        character = chr(key)
+        if not character.isprintable():
+            return False
+        return self._select_by_typeahead(target, character)
+
+    def _select_by_typeahead(
+        self, target: wx.ListBox, character: str, now: float | None = None
+    ) -> bool:
+        current_time = time.monotonic() if now is None else now
+        if (
+            self.typeahead_target is not target
+            or
+            self.typeahead_last_at is None
+            or current_time - self.typeahead_last_at > TYPEAHEAD_RESET_SECONDS
+        ):
+            self.typeahead_text = ""
+        self.typeahead_target = target
+        self.typeahead_last_at = current_time
+        repeated_single_key = (
+            len(self.typeahead_text) == 1
+            and self.typeahead_text == character.casefold()
+        )
+        if repeated_single_key:
+            query = character.casefold()
+            matching = [
+                position
+                for position, label in enumerate(target.GetStrings())
+                if label.casefold().startswith(query)
+            ]
+            current = target.GetSelection()
+            index = next(
+                (position for position in matching if position > current),
+                matching[0] if matching else wx.NOT_FOUND,
+            )
+        else:
+            query = f"{self.typeahead_text}{character}".casefold()
+            index = next(
+                (
+                    position
+                    for position, label in enumerate(target.GetStrings())
+                    if label.casefold().startswith(query)
+                ),
+                wx.NOT_FOUND,
+            )
+        if index == wx.NOT_FOUND:
+            query = character.casefold()
+            index = next(
+                (
+                    position
+                    for position, label in enumerate(target.GetStrings())
+                    if label.casefold().startswith(query)
+                ),
+                wx.NOT_FOUND,
+            )
+        if index == wx.NOT_FOUND:
+            self.typeahead_text = ""
+            return True
+        self.typeahead_text = query
+        target.SetSelection(index)
+        if target is self.views:
+            self.refresh_views()
+            self._update_logbook_polling()
+        else:
+            self.on_selection(None)
+        return True
+
+    def on_primary_action(self, _event: wx.CommandEvent | None) -> None:
+        item = self.selected_item()
+        if item is None:
+            return
+        if isinstance(item, ActivityEntry):
+            self.show_details(item)
+            return
+        action = item.primary_action()
+        control = item.control_for_action(action)
+        if control:
+            self.show_secondary_control(item, control)
+            return
+        self.execute_entity_action(item, action)
+
+    def on_secondary_action(self, _event: wx.CommandEvent | None) -> None:
+        item = self.selected_item()
+        if not isinstance(item, Entity):
+            return
+        control = item.secondary_control()
+        if control is None:
+            message = f"{item.name} has no secondary control."
+            self.status_bar.SetStatusText(message)
+            self.announce_after_focus(message)
+            return
+        self.show_secondary_control(item, control)
+
+    def show_secondary_control(self, entity: Entity, control) -> None:
+        dialog = SecondaryControlDialog(self, entity, control)
+        if dialog.ShowModal() == wx.ID_OK:
+            self.execute_entity_action(entity, control.action, dialog.selected_value())
+        dialog.Destroy()
+        self.item_list.SetFocus()
+
+    def on_item_context_menu(self, _event: wx.Event | None) -> None:
+        item = self.selected_item()
+        if item is None:
+            return
+        actions = item.available_actions() if isinstance(item, Entity) else ["View details"]
+        menu = wx.Menu()
+        for action in actions:
+            menu_item = menu.Append(wx.ID_ANY, action)
+            menu.Bind(
+                wx.EVT_MENU,
+                lambda _event, selected_action=action: self.execute_item_context_action(
+                    item, selected_action
+                ),
+                menu_item,
+            )
+        self.item_list.PopupMenu(menu)
+        menu.Destroy()
+
+    def execute_item_context_action(self, item: Entity | ActivityEntry, action: str) -> None:
+        if isinstance(item, ActivityEntry):
+            self.show_details(item)
+            return
+        control = item.control_for_action(action)
+        if control is not None:
+            self.show_secondary_control(item, control)
+            return
+        self.execute_entity_action(item, action)
+
+    def show_details(self, item: Entity | ActivityEntry) -> None:
+        details = EntityDetailsDialog(self, item)
+        details.ShowModal()
+        details.Destroy()
+        self.item_list.SetFocus()
+
+    def execute_entity_action(
+        self, entity: Entity, action: str, value: float | str | None = None
+    ) -> None:
+        if action == "View details":
+            self.show_details(entity)
+            return
+        result: str | None = None
+        if action in {"Add to favourites", "Remove from favourites"}:
+            self.set_favourite(entity, action == "Add to favourites")
+            result = (
+                f"Added {entity.name} to favourites."
+                if action == "Add to favourites"
+                else f"Removed {entity.name} from favourites."
+            )
+            self.refresh_views()
+            self.status_bar.SetStatusText(result)
+        elif action == "Install update" and not self.confirm_update(entity):
+            self.item_list.SetFocus()
+            return
+        else:
+            try:
+                result = self.controller.perform_action(entity, action, value)
+                if isinstance(self.controller, LiveEntityController):
+                    self.entity_collection = self.controller.refresh()
+                    self.rebuild_view_list(self.current_view())
+                self.refresh_views()
+                self.status_bar.SetStatusText(result)
+            except HomeAssistantRequestError as error:
+                result = str(error)
+                self.status_bar.SetStatusText(result)
+        self.item_list.SetFocus()
+        if result:
+            self.announce_after_focus(result)
+
+    def confirm_update(self, entity: Entity) -> bool:
+        dialog = wx.MessageDialog(
+            self,
+            f"Install the available update for {entity.name} now?",
+            "Confirm update installation",
+            wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
+        )
+        accepted = dialog.ShowModal() == wx.ID_YES
+        dialog.Destroy()
+        return accepted
+
+    def set_favourite(self, entity: Entity, favorite: bool) -> None:
+        if favorite:
+            self.favourite_entity_ids.add(entity.entity_id)
+        else:
+            self.favourite_entity_ids.discard(entity.entity_id)
+        entity.favorite = favorite
+        self._save_favourite_entities()
+
+    def announce_after_focus(self, message: str) -> None:
+        if self.pending_announcement is not None:
+            self.pending_announcement.Stop()
+        self.pending_announcement = wx.CallLater(650, self._announce, message)
+
+    def _announce(self, message: str) -> None:
+        self.pending_announcement = None
+        self.speech.speak(message, interrupt=True)
+
+    def on_refresh(self, _event: wx.CommandEvent) -> None:
+        self.entity_collection = self.controller.refresh()
+        self._apply_favourites()
+        self.rebuild_view_list(self.current_view())
+        if hasattr(self.controller, "cached_entities"):
+            if self.current_view() == "Logbook":
+                self.controller.refresh_activity()
+        self.refresh_views()
+        self.status_bar.SetStatusText(f"{self.current_view()} refreshed.")
+
+    def _update_logbook_polling(self) -> None:
+        if isinstance(self.controller, LiveEntityController) and self.current_view() == "Logbook":
+            self.logbook_timer.Start(LOGBOOK_POLL_INTERVAL_MS)
+        else:
+            self.logbook_timer.Stop()
+
+    def on_logbook_timer(self, _event: wx.TimerEvent) -> None:
+        if not isinstance(self.controller, LiveEntityController) or self.current_view() != "Logbook":
+            self.logbook_timer.Stop()
+            return
+        if self.logbook_refresh_in_progress:
+            return
+        self.logbook_refresh_in_progress = True
+        controller = self.controller
+        threading.Thread(
+            target=self._refresh_logbook_in_background,
+            args=(controller,),
+            daemon=True,
+        ).start()
+
+    def _refresh_logbook_in_background(self, controller: LiveEntityController) -> None:
+        try:
+            controller.refresh_activity()
+        except HomeAssistantRequestError as error:
+            wx.CallAfter(self._complete_logbook_refresh, controller, str(error))
+            return
+        wx.CallAfter(self._complete_logbook_refresh, controller, None)
+
+    def _complete_logbook_refresh(
+        self, controller: LiveEntityController, error_message: str | None
+    ) -> None:
+        self.logbook_refresh_in_progress = False
+        if self.closing or controller is not self.controller:
+            return
+        if error_message:
+            self.status_bar.SetStatusText(error_message)
+            return
+        if self.current_view() == "Logbook":
+            self.refresh_views()
+
+    def on_find(self, _event: wx.CommandEvent) -> None:
+        dialog = wx.TextEntryDialog(self, "Search entity name, area, domain, or state:", "Find entities")
+        if dialog.ShowModal() == wx.ID_OK:
+            self.search_query = dialog.GetValue().strip()
+            self.go_to_view(self.view_order.index("All entities"))
+            self.status_bar.SetStatusText(f"{len(self.items)} matching entities.")
+        dialog.Destroy()
+
+    def on_view_settings(self, _event: wx.CommandEvent) -> None:
+        domains = self.entity_collection.domains()
+        dialog = SettingsDialog(self, domains, self.hidden_domains, self.global_hotkey_text)
+        if dialog.ShowModal() == wx.ID_OK:
+            self.hidden_domains = dialog.hidden_domains()
+            self._save_hidden_domains()
+            self.global_hotkey_text = dialog.hotkey()
+            self.config.Write(GLOBAL_HOTKEY_KEY, self.global_hotkey_text)
+            self.config.Flush()
+            self.rebuild_view_list(self.current_view())
+            self.refresh_views()
+            self.status_bar.SetStatusText(f"Settings saved. {self._apply_global_hotkey(self.global_hotkey_text)}")
+        dialog.Destroy()
+        self.views.SetFocus()
+
+    def _connect_live(
+        self, settings: ConnectionSettings, entered_token: str = "", announce: bool = True
+    ) -> bool:
+        try:
+            token = entered_token or self.credentials.load_api_token(settings.base_url)
+            if not token:
+                message = "No API token entered or stored for this Home Assistant address."
+                self.status_bar.SetStatusText(message)
+                if announce:
+                    self.announce_after_focus(message)
+                return False
+            live_controller = LiveEntityController(HomeAssistantRestClient(settings, token))
+            wx.BeginBusyCursor()
+            try:
+                collection = live_controller.refresh()
+            finally:
+                wx.EndBusyCursor()
+            if entered_token:
+                self.credentials.save_api_token(settings.base_url, entered_token)
+            self._save_connection_location(settings)
+            self.controller = live_controller
+            self.entity_collection = collection
+            self._apply_favourites()
+            self.instance_label.SetLabel(f"Instance: {settings.base_url}")
+            self.rebuild_view_list(self.current_view())
+            self.refresh_views()
+            self._update_logbook_polling()
+            message = f"Connected to Home Assistant. Loaded {len(collection.all())} entities."
+            self.status_bar.SetStatusText(message)
+            if announce:
+                self.announce_after_focus(message)
+            return True
+        except CredentialStoreUnavailable as error:
+            self.status_bar.SetStatusText(str(error))
+        except HomeAssistantRequestError as error:
+            self.status_bar.SetStatusText(str(error))
+            if announce:
+                self.announce_after_focus(str(error))
+        return False
+
+    def restore_saved_connection(self) -> None:
+        settings = self._saved_connection_settings()
+        if settings is None:
+            return
+        self._connect_live(settings, announce=False)
+
+    def on_connect(self, _event: wx.CommandEvent) -> None:
+        saved = self.config.Read(SAVED_INSTANCE_URL_KEY, "https://homeassistant.local:8123")
+        dialog = ConnectionDialog(self, saved)
+        if dialog.ShowModal() == wx.ID_OK:
+            self._connect_live(dialog.settings(), dialog.access_token())
+        dialog.Destroy()
+
+    def on_administration(self, _event: wx.CommandEvent) -> None:
+        if isinstance(self.controller, LiveEntityController):
+            dialog = LiveAdministrationDialog(
+                self,
+                LiveAdministrationController(self.controller),
+                self.announce_after_focus,
+            )
+        else:
+            dialog = AdministrationDialog(self, self.administration, self.announce_after_focus)
+        dialog.ShowModal()
+        dialog.Destroy()
+        if isinstance(self.controller, LiveEntityController):
+            self.entity_collection = self.controller.cached_entities()
+            self._apply_favourites()
+            self.rebuild_view_list(self.current_view())
+            self.refresh_views()
+        self.item_list.SetFocus()
+
+    def on_developer_tools(self, _event: wx.CommandEvent) -> None:
+        if not isinstance(self.controller, LiveEntityController):
+            message = "Connect to Home Assistant before using Developer Tools."
+            self.status_bar.SetStatusText(message)
+            self.announce_after_focus(message)
+            return
+        dialog = DeveloperToolsDialog(self, self.controller.client)
+        dialog.ShowModal()
+        dialog.Destroy()
+        try:
+            self.entity_collection = self.controller.refresh()
+            self._apply_favourites()
+            self.rebuild_view_list(self.current_view())
+            self.refresh_views()
+        except HomeAssistantRequestError as error:
+            self.status_bar.SetStatusText(str(error))
+        self.item_list.SetFocus()
+
+    def on_close(self, event: wx.CloseEvent) -> None:
+        self.closing = True
+        self.logbook_timer.Stop()
+        if self.global_hotkey_registered:
+            self.UnregisterHotKey(self.global_hotkey_id)
+            self.global_hotkey_registered = False
+        if self.pending_announcement is not None:
+            self.pending_announcement.Stop()
+            self.pending_announcement = None
+        self.speech.shutdown()
+        event.Skip()

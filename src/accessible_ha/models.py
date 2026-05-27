@@ -1,0 +1,453 @@
+"""Models used by both Home Assistant transports and native presentation."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import json
+from typing import Any, Iterable
+
+
+MEDIA_FEATURE_PAUSE = 1
+MEDIA_FEATURE_SEEK = 2
+MEDIA_FEATURE_VOLUME_SET = 4
+MEDIA_FEATURE_VOLUME_MUTE = 8
+MEDIA_FEATURE_PREVIOUS_TRACK = 16
+MEDIA_FEATURE_NEXT_TRACK = 32
+MEDIA_FEATURE_TURN_ON = 128
+MEDIA_FEATURE_TURN_OFF = 256
+MEDIA_FEATURE_PLAY = 16_384
+MEDIA_FEATURE_STOP = 4_096
+MEDIA_FEATURE_SELECT_SOURCE = 2_048
+
+
+@dataclass(frozen=True, slots=True)
+class AdjustableControl:
+    action: str
+    label: str
+    kind: str
+    value: float | str
+    minimum: float | None = None
+    maximum: float | None = None
+    step: float = 1
+    unit: str = ""
+    choices: tuple[str, ...] = ()
+
+
+@dataclass(slots=True)
+class Entity:
+    entity_id: str
+    name: str
+    state: str
+    area: str = "Unassigned"
+    attributes: dict[str, Any] = field(default_factory=dict)
+    favorite: bool = False
+
+    @property
+    def domain(self) -> str:
+        return self.entity_id.partition(".")[0]
+
+    def brightness_percentage(self) -> int | None:
+        brightness = self.attributes.get("brightness")
+        if self.domain != "light" or not isinstance(brightness, (int, float)):
+            return None
+        return round(float(brightness) / 255 * 100)
+
+    def set_brightness_percentage(self, percentage: int) -> None:
+        if self.domain != "light":
+            raise ValueError("Only a light can have brightness adjusted.")
+        clamped = max(1, min(100, percentage))
+        self.attributes["brightness"] = round(clamped / 100 * 255)
+        self.state = "on"
+
+    def adjustable_controls(self) -> list[AdjustableControl]:
+        controls: list[AdjustableControl] = []
+        if self.domain == "light" and isinstance(self.attributes.get("brightness"), (int, float)):
+            controls.append(
+                AdjustableControl(
+                    "Set brightness",
+                    "Brightness percentage",
+                    "number",
+                    self.brightness_percentage() or 100,
+                    1,
+                    100,
+                    unit="percent",
+                )
+            )
+        if self.domain == "climate" and isinstance(self.attributes.get("temperature"), (int, float)):
+            controls.append(
+                AdjustableControl(
+                    "Set temperature",
+                    "Target temperature",
+                    "number",
+                    float(self.attributes["temperature"]),
+                    float(self.attributes.get("min_temp", 7)),
+                    float(self.attributes.get("max_temp", 35)),
+                    float(self.attributes.get("target_temp_step", 0.5)),
+                    str(self.attributes.get("temperature_unit") or "degrees Celsius"),
+                )
+            )
+        if self.domain == "media_player":
+            volume = self.attributes.get("volume_level")
+            if isinstance(volume, (int, float)) and self.supports_media_feature(MEDIA_FEATURE_VOLUME_SET):
+                controls.append(
+                    AdjustableControl(
+                        "Set volume", "Volume percentage", "number", round(volume * 100), 0, 100,
+                        unit="percent"
+                    )
+                )
+            sources = self.attributes.get("source_list")
+            if (
+                isinstance(sources, (list, tuple))
+                and sources
+                and self.supports_media_feature(MEDIA_FEATURE_SELECT_SOURCE)
+            ):
+                controls.append(
+                    AdjustableControl(
+                        "Select input",
+                        "Input source",
+                        "choice",
+                        str(self.attributes.get("source", sources[0])),
+                        choices=tuple(str(source) for source in sources),
+                    )
+                )
+        if self.domain == "fan" and isinstance(self.attributes.get("percentage"), (int, float)):
+            controls.append(
+                AdjustableControl(
+                    "Set speed", "Speed percentage", "number", float(self.attributes["percentage"]),
+                    0, 100, unit="percent"
+                )
+            )
+        if self.domain == "cover" and isinstance(self.attributes.get("current_position"), (int, float)):
+            controls.append(
+                AdjustableControl(
+                    "Set position", "Open percentage", "number",
+                    float(self.attributes["current_position"]), 0, 100, unit="percent"
+                )
+            )
+        if self.domain in {"input_number", "number"}:
+            try:
+                value = float(self.state)
+            except ValueError:
+                value = None
+            if value is not None:
+                controls.append(
+                    AdjustableControl(
+                        "Set value",
+                        "Value",
+                        "number",
+                        value,
+                        float(self.attributes.get("min", 0)),
+                        float(self.attributes.get("max", 100)),
+                        float(self.attributes.get("step", 1)),
+                        str(self.attributes.get("unit_of_measurement") or ""),
+                    )
+                )
+        if self.domain in {"select", "input_select"}:
+            options = self.attributes.get("options")
+            if isinstance(options, (list, tuple)) and options:
+                controls.append(
+                    AdjustableControl(
+                        "Choose option", "Option", "choice", self.state,
+                        choices=tuple(str(option) for option in options)
+                    )
+                )
+        return controls
+
+    def supports_media_feature(self, flag: int) -> bool:
+        features = self.attributes.get("supported_features")
+        if isinstance(features, int):
+            return bool(features & flag)
+        return self.domain == "media_player"
+
+    def control_for_action(self, action: str) -> AdjustableControl | None:
+        return next(
+            (control for control in self.adjustable_controls() if control.action == action),
+            None,
+        )
+
+    def set_adjustable_value(self, action: str, value: float | str) -> None:
+        if action in {"Set brightness", "Adjust brightness"}:
+            self.set_brightness_percentage(round(float(value)))
+        elif action == "Set temperature":
+            self.attributes["temperature"] = float(value)
+        elif action == "Set volume":
+            self.attributes["volume_level"] = max(0, min(100, float(value))) / 100
+        elif action == "Select input":
+            self.attributes["source"] = str(value)
+        elif action == "Set speed":
+            percentage = max(0, min(100, round(float(value))))
+            self.attributes["percentage"] = percentage
+            self.state = "off" if percentage == 0 else "on"
+        elif action == "Set position":
+            self.attributes["current_position"] = max(0, min(100, round(float(value))))
+        elif action == "Set value":
+            self.state = _format_number(float(value))
+        elif action == "Choose option":
+            self.state = str(value)
+        else:
+            raise ValueError(f"Action has no adjustable value: {action}")
+
+    def state_summary(self) -> str:
+        state = self.state.replace("_", " ")
+        if self.domain == "light" and self.state == "on":
+            percentage = self.brightness_percentage()
+            if percentage is not None:
+                return f"on, brightness {percentage} percent"
+        if self.domain == "climate":
+            target = self.attributes.get("temperature")
+            unit = self.attributes.get("temperature_unit") or "degrees Celsius"
+            current = self.attributes.get("current_temperature")
+            if isinstance(target, (int, float)):
+                summary = f"{state}, target {_format_number(float(target))} {unit}"
+                if isinstance(current, (int, float)):
+                    summary += f", current {_format_number(float(current))} {unit}"
+                return summary
+        if self.domain == "media_player":
+            details: list[str] = []
+            volume = self.attributes.get("volume_level")
+            if isinstance(volume, (int, float)):
+                details.append(f"volume {round(volume * 100)} percent")
+            source = self.attributes.get("source")
+            if source:
+                details.append(f"input {source}")
+            return ", ".join([state, *details])
+        if self.domain == "fan" and isinstance(self.attributes.get("percentage"), (int, float)):
+            return f"{state}, speed {round(float(self.attributes['percentage']))} percent"
+        if self.domain == "cover" and isinstance(self.attributes.get("current_position"), (int, float)):
+            return f"{state}, open {round(float(self.attributes['current_position']))} percent"
+        if self.domain == "sensor":
+            unit = self.attributes.get("unit_of_measurement")
+            return f"{state} {_spoken_unit(unit)}".strip() if unit else state
+        if self.domain == "weather":
+            details: list[str] = []
+            temperature = self.attributes.get("temperature")
+            if isinstance(temperature, (int, float)):
+                unit = _spoken_unit(self.attributes.get("temperature_unit") or "")
+                temperature_text = _format_number(float(temperature))
+                details.append(f"temperature {temperature_text} {unit}".strip())
+            humidity = self.attributes.get("humidity")
+            if isinstance(humidity, (int, float)):
+                details.append(f"humidity {_format_number(float(humidity))} percent")
+            return ", ".join([state, *details])
+        if self.domain == "automation":
+            return "enabled" if self.state == "on" else "disabled"
+        if self.domain == "update":
+            if self.state != "on":
+                return "up to date"
+            installed = self.attributes.get("installed_version")
+            latest = self.attributes.get("latest_version")
+            if installed and latest:
+                return f"update available, installed {installed}, latest {latest}"
+            return "update available"
+        return state
+
+    def spoken_label(self) -> str:
+        return f"{self.name}, {self.state_summary()}"
+
+    def searchable_text(self) -> str:
+        return " ".join(
+            (self.entity_id, self.name, self.area, self.domain, self.state_summary())
+        ).lower()
+
+    def details_text(self) -> str:
+        lines = [
+            f"Name: {self.name}",
+            f"State: {self.state_summary()}",
+            f"Area: {self.area}",
+            f"Entity ID: {self.entity_id}",
+        ]
+        if self.attributes:
+            lines.extend(
+                (
+                    "",
+                    "Attributes and configuration:",
+                    json.dumps(self.attributes, indent=2, sort_keys=True),
+                )
+            )
+        return "\n".join(lines)
+
+    def available_actions(self) -> list[str]:
+        favorite_action = "Remove from favourites" if self.favorite else "Add to favourites"
+        if self.domain == "media_player":
+            actions: list[str] = []
+            if self.state == "off" and self.supports_media_feature(MEDIA_FEATURE_TURN_ON):
+                actions.append("Turn on")
+            elif self.state != "off" and self.supports_media_feature(MEDIA_FEATURE_TURN_OFF):
+                actions.append("Turn off")
+            if self.state == "playing" and self.supports_media_feature(MEDIA_FEATURE_PAUSE):
+                actions.append("Pause")
+            elif self.supports_media_feature(MEDIA_FEATURE_PLAY):
+                actions.append("Play")
+            if self.supports_media_feature(MEDIA_FEATURE_STOP):
+                actions.append("Stop")
+            if self.supports_media_feature(MEDIA_FEATURE_PREVIOUS_TRACK):
+                actions.append("Previous track")
+            if self.supports_media_feature(MEDIA_FEATURE_NEXT_TRACK):
+                actions.append("Next track")
+            if self.supports_media_feature(MEDIA_FEATURE_VOLUME_MUTE):
+                muted = bool(self.attributes.get("is_volume_muted"))
+                actions.append("Unmute" if muted else "Mute")
+            return [
+                *actions,
+                *(control.action for control in self.adjustable_controls()),
+                favorite_action,
+                "View details",
+            ]
+        if self.domain == "light":
+            actions = ["Turn off" if self.state == "on" else "Turn on"]
+            return [*actions, *(control.action for control in self.adjustable_controls()), favorite_action, "View details"]
+        if self.domain in {"switch", "fan", "input_boolean"}:
+            return [
+                "Turn off" if self.state == "on" else "Turn on",
+                *(control.action for control in self.adjustable_controls()),
+                favorite_action,
+                "View details",
+            ]
+        if self.domain == "lock":
+            return ["Unlock" if self.state == "locked" else "Lock", favorite_action, "View details"]
+        if self.domain in {"scene", "script"}:
+            return ["Activate", favorite_action, "View details"]
+        if self.domain == "automation":
+            return ["Disable" if self.state == "on" else "Enable", "Run", favorite_action, "View details"]
+        if self.domain == "update":
+            actions = ["Install update"] if self.state == "on" else []
+            return [*actions, favorite_action, "View details"]
+        if self.domain == "button":
+            return ["Press", favorite_action, "View details"]
+        return [*(control.action for control in self.adjustable_controls()), favorite_action, "View details"]
+
+    def primary_action(self) -> str:
+        ignored = {"Add to favourites", "Remove from favourites", "View details"}
+        return next(
+            (action for action in self.available_actions() if action not in ignored),
+            "View details",
+        )
+
+    def secondary_control(self) -> AdjustableControl | None:
+        return next(iter(self.adjustable_controls()), None)
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityEntry:
+    when: str
+    name: str
+    message: str
+    entity_id: str = ""
+    domain: str = ""
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    def spoken_label(self) -> str:
+        return f"{self.name}: {self.message}, {relative_time(self.when)}"
+
+    def details_text(self) -> str:
+        lines = [
+            f"When: {self.when}",
+            f"Name: {self.name}",
+            f"Activity: {self.message}",
+        ]
+        if self.entity_id:
+            lines.append(f"Entity ID: {self.entity_id}")
+        if self.domain:
+            lines.append(f"Domain: {self.domain}")
+        if self.raw:
+            lines.extend(("", "Full logbook data:", json.dumps(self.raw, indent=2, sort_keys=True)))
+        return "\n".join(lines)
+
+
+class EntityCollection:
+    def __init__(self, entities: Iterable[Entity]) -> None:
+        self._entities = list(entities)
+
+    def all(self) -> list[Entity]:
+        return _sort_entities(self._entities)
+
+    def favorites(self) -> list[Entity]:
+        return _sort_entities(entity for entity in self._entities if entity.favorite)
+
+    def in_domains(self, *domains: str) -> list[Entity]:
+        return _sort_entities(entity for entity in self._entities if entity.domain in domains)
+
+    def grouped_by_area(self) -> list[Entity]:
+        return sorted(
+            self._entities,
+            key=lambda item: (item.area.casefold(), item.name.casefold(), item.entity_id),
+        )
+
+    def domains(self) -> list[str]:
+        return sorted({entity.domain for entity in self._entities})
+
+    def search(self, query: str) -> list[Entity]:
+        terms = query.lower().split()
+        if not terms:
+            return self.all()
+        return _sort_entities(
+            entity
+            for entity in self._entities
+            if all(term in entity.searchable_text() for term in terms)
+        )
+
+
+def domain_view_label(domain: str) -> str:
+    irregular = {
+        "binary_sensor": "Binary sensors",
+        "climate": "Climate",
+        "media_player": "Media players",
+        "person": "People",
+        "weather": "Weather",
+    }
+    if domain in irregular:
+        return irregular[domain]
+    words = domain.replace("_", " ")
+    return f"{words.capitalize()}s"
+
+
+def sort_activity(entries: Iterable[ActivityEntry]) -> list[ActivityEntry]:
+    return sorted(entries, key=lambda entry: _activity_time(entry.when), reverse=True)
+
+
+def _sort_entities(entities: Iterable[Entity]) -> list[Entity]:
+    return sorted(entities, key=lambda item: (item.name.casefold(), item.entity_id))
+
+
+def _activity_time(value: str) -> datetime:
+    try:
+        timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    return timestamp.astimezone(timezone.utc)
+
+
+def _format_number(value: float) -> str:
+    return str(int(value)) if value.is_integer() else str(value)
+
+
+def _spoken_unit(value: object) -> str:
+    text = str(value)
+    return {
+        "\N{DEGREE SIGN}C": "degrees Celsius",
+        "\N{DEGREE SIGN}F": "degrees Fahrenheit",
+    }.get(text, text)
+
+
+def relative_time(value: str, now: datetime | None = None) -> str:
+    try:
+        when = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return value
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    current = now or datetime.now(timezone.utc)
+    seconds = max(0, int((current.astimezone(timezone.utc) - when.astimezone(timezone.utc)).total_seconds()))
+    if seconds < 60:
+        return "just now" if seconds < 10 else f"{seconds} seconds ago"
+    minutes = seconds // 60
+    if minutes < 60:
+        return f"{minutes} minute{'s' if minutes != 1 else ''} ago"
+    hours = minutes // 60
+    if hours < 24:
+        return f"{hours} hour{'s' if hours != 1 else ''} ago"
+    days = hours // 24
+    return f"{days} day{'s' if days != 1 else ''} ago"

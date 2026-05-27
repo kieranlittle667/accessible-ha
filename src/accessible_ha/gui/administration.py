@@ -1,0 +1,387 @@
+"""Keyboard-first administration dialogs for Home Assistant configuration."""
+
+from __future__ import annotations
+
+import json
+from typing import Callable
+
+import wx
+
+from accessible_ha.administration import (
+    ADMIN_SECTIONS,
+    LIVE_ADMIN_SECTIONS,
+    AdministrationItem,
+    DemoAdministrationController,
+    LiveAdministrationController,
+)
+from accessible_ha.gui.dialogs import AccessibleDialog
+from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError
+
+
+class ConfigurationEditorDialog(AccessibleDialog):
+    def __init__(
+        self, parent: wx.Window, section: str, item: AdministrationItem | None = None
+    ) -> None:
+        verb = "Edit" if item else "Add"
+        super().__init__(parent, title=f"{verb} {section}", size=(640, 520))
+        self.section = section
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(wx.StaticText(self, label="&Name:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        self.name = wx.TextCtrl(self, value=item.name if item else "")
+        self.name.SetName("Name")
+        sizer.Add(self.name, 0, wx.ALL | wx.EXPAND, 10)
+        sizer.Add(
+            wx.StaticText(self, label="&Configuration:"),
+            0,
+            wx.LEFT | wx.RIGHT | wx.TOP,
+            10,
+        )
+        initial = item.configuration_text() if item else "{}"
+        self.configuration = wx.TextCtrl(self, value=initial, style=wx.TE_MULTILINE)
+        self.configuration.SetName("Configuration")
+        sizer.Add(self.configuration, 1, wx.ALL | wx.EXPAND, 10)
+        self.status = wx.StaticText(self, label="")
+        sizer.Add(self.status, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM | wx.EXPAND, 10)
+        self.finish_layout(sizer, self.name)
+        self.Bind(wx.EVT_BUTTON, self._validate, id=wx.ID_OK)
+
+    def _validate(self, _event: wx.CommandEvent) -> None:
+        if not self.name.GetValue().strip():
+            self.status.SetLabel("A name is required.")
+            self.name.SetFocus()
+            return
+        try:
+            configuration = json.loads(self.configuration.GetValue())
+        except json.JSONDecodeError as error:
+            self.status.SetLabel(f"Configuration is invalid: {error.msg}.")
+            self.configuration.SetFocus()
+            return
+        if not isinstance(configuration, dict):
+            self.status.SetLabel("Configuration must be a JSON object.")
+            self.configuration.SetFocus()
+            return
+        self.EndModal(wx.ID_OK)
+
+    def values(self) -> tuple[str, dict[str, object]]:
+        configuration = json.loads(self.configuration.GetValue())
+        return self.name.GetValue().strip(), configuration
+
+
+class LiveJsonEditorDialog(AccessibleDialog):
+    def __init__(self, parent: wx.Window, item: AdministrationItem, configuration: dict[str, object]) -> None:
+        super().__init__(parent, title=f"Edit {item.name}", size=(700, 600))
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(wx.StaticText(self, label="&Configuration:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        self.configuration = wx.TextCtrl(
+            self,
+            value=json.dumps(configuration, indent=2, sort_keys=True),
+            style=wx.TE_MULTILINE,
+        )
+        self.configuration.SetName(f"Configuration for {item.name}")
+        sizer.Add(self.configuration, 1, wx.ALL | wx.EXPAND, 10)
+        self.status = wx.StaticText(self, label="")
+        sizer.Add(self.status, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM | wx.EXPAND, 10)
+        self.finish_layout(sizer, self.configuration)
+        self.Bind(wx.EVT_BUTTON, self._validate, id=wx.ID_OK)
+
+    def _validate(self, _event: wx.CommandEvent) -> None:
+        try:
+            configuration = json.loads(self.configuration.GetValue())
+        except json.JSONDecodeError as error:
+            self.status.SetLabel(f"Configuration is invalid: {error.msg}.")
+            self.configuration.SetFocus()
+            return
+        if not isinstance(configuration, dict):
+            self.status.SetLabel("Configuration must be a JSON object.")
+            self.configuration.SetFocus()
+            return
+        self.EndModal(wx.ID_OK)
+
+    def value(self) -> dict[str, object]:
+        return json.loads(self.configuration.GetValue())
+
+
+class AdministrationDialog(wx.Dialog):
+    def __init__(
+        self,
+        parent: wx.Window,
+        controller: DemoAdministrationController,
+        announce: Callable[[str], None],
+    ) -> None:
+        super().__init__(parent, title="Administration Centre", size=(760, 610))
+        self.controller = controller
+        self.announce = announce
+        self.items: list[AdministrationItem] = []
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(
+            wx.StaticText(
+                self,
+                label=(
+                    "Sample administration items are shown until you connect to Home Assistant."
+                ),
+            ),
+            0,
+            wx.ALL | wx.EXPAND,
+            10,
+        )
+        sizer.Add(wx.StaticText(self, label="&Manage:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        self.section = wx.Choice(self, choices=list(ADMIN_SECTIONS))
+        self.section.SetName("Administration category")
+        self.section.SetSelection(0)
+        sizer.Add(self.section, 0, wx.ALL | wx.EXPAND, 10)
+        sizer.Add(wx.StaticText(self, label="&Items:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        self.list = wx.ListBox(self, style=wx.LB_SINGLE)
+        self.list.SetName("Configuration items")
+        sizer.Add(self.list, 1, wx.ALL | wx.EXPAND, 10)
+        sizer.Add(wx.StaticText(self, label="&Details:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        self.details = wx.TextCtrl(self, style=wx.TE_MULTILINE | wx.TE_READONLY)
+        self.details.SetName("Configuration details")
+        sizer.Add(self.details, 1, wx.ALL | wx.EXPAND, 10)
+
+        buttons = wx.BoxSizer(wx.HORIZONTAL)
+        self.add_button = wx.Button(self, label="&Add...")
+        self.edit_button = wx.Button(self, label="&Edit...")
+        self.delete_button = wx.Button(self, label="&Delete...")
+        self.perform_button = wx.Button(self, label="&Run or update")
+        close_button = wx.Button(self, wx.ID_CLOSE, "&Close")
+        for button in (
+            self.add_button,
+            self.edit_button,
+            self.delete_button,
+            self.perform_button,
+            close_button,
+        ):
+            buttons.Add(button, 0, wx.RIGHT, 8)
+        sizer.Add(buttons, 0, wx.ALL | wx.ALIGN_RIGHT, 10)
+        self.status = wx.StaticText(self, label="")
+        sizer.Add(self.status, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM | wx.EXPAND, 10)
+        self.SetSizer(sizer)
+        self.SetEscapeId(wx.ID_CLOSE)
+        self.CentreOnParent()
+
+        self.section.Bind(wx.EVT_CHOICE, self.on_section_change)
+        self.list.Bind(wx.EVT_LISTBOX, self.on_item_change)
+        self.list.Bind(wx.EVT_LISTBOX_DCLICK, self.on_edit)
+        self.add_button.Bind(wx.EVT_BUTTON, self.on_add)
+        self.edit_button.Bind(wx.EVT_BUTTON, self.on_edit)
+        self.delete_button.Bind(wx.EVT_BUTTON, self.on_delete)
+        self.perform_button.Bind(wx.EVT_BUTTON, self.on_perform)
+        close_button.Bind(wx.EVT_BUTTON, lambda _event: self.EndModal(wx.ID_CLOSE))
+        self.Bind(wx.EVT_CLOSE, lambda _event: self.EndModal(wx.ID_CLOSE))
+        self.refresh_items()
+        self.section.SetFocus()
+
+    def selected_section(self) -> str:
+        return self.section.GetStringSelection()
+
+    def selected_item(self) -> AdministrationItem | None:
+        selection = self.list.GetSelection()
+        if selection == wx.NOT_FOUND or selection >= len(self.items):
+            return None
+        return self.items[selection]
+
+    def refresh_items(self, keep_id: str | None = None) -> None:
+        self.items = self.controller.items(self.selected_section())
+        self.list.Set([item.spoken_label() for item in self.items])
+        if self.items:
+            index = next(
+                (i for i, item in enumerate(self.items) if item.item_id == keep_id),
+                0,
+            )
+            self.list.SetSelection(index)
+        self.show_details()
+
+    def show_details(self) -> None:
+        item = self.selected_item()
+        self.details.SetValue(item.configuration_text() if item else "No items in this category.")
+
+    def on_section_change(self, _event: wx.CommandEvent) -> None:
+        self.refresh_items()
+
+    def on_item_change(self, _event: wx.CommandEvent) -> None:
+        self.show_details()
+
+    def on_add(self, _event: wx.CommandEvent) -> None:
+        dialog = ConfigurationEditorDialog(self, self.selected_section())
+        if dialog.ShowModal() == wx.ID_OK:
+            name, configuration = dialog.values()
+            result = self.controller.create(self.selected_section(), name, configuration)
+            self.refresh_items()
+            self._report(result)
+        dialog.Destroy()
+
+    def on_edit(self, _event: wx.CommandEvent) -> None:
+        item = self.selected_item()
+        if item is None:
+            return
+        dialog = ConfigurationEditorDialog(self, item.section, item)
+        if dialog.ShowModal() == wx.ID_OK:
+            name, configuration = dialog.values()
+            result = self.controller.update(item, name, configuration)
+            self.refresh_items(item.item_id)
+            self._report(result)
+        dialog.Destroy()
+
+    def on_delete(self, _event: wx.CommandEvent) -> None:
+        item = self.selected_item()
+        if item is None:
+            return
+        confirmation = wx.MessageDialog(
+            self,
+            f"Delete {item.name} from {item.section.lower()}?",
+            "Confirm deletion",
+            wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
+        )
+        if confirmation.ShowModal() == wx.ID_YES:
+            result = self.controller.delete(item)
+            self.refresh_items()
+            self._report(result)
+        confirmation.Destroy()
+
+    def on_perform(self, _event: wx.CommandEvent) -> None:
+        item = self.selected_item()
+        if item is None:
+            return
+        result = self.controller.perform(item)
+        self.refresh_items(item.item_id)
+        self._report(result)
+
+    def _report(self, message: str) -> None:
+        self.status.SetLabel(message)
+        self.list.SetFocus()
+        self.announce(message)
+
+
+class LiveAdministrationDialog(wx.Dialog):
+    def __init__(
+        self,
+        parent: wx.Window,
+        controller: LiveAdministrationController,
+        announce: Callable[[str], None],
+    ) -> None:
+        super().__init__(parent, title="Administration Centre", size=(760, 610))
+        self.controller = controller
+        self.announce = announce
+        self.items: list[AdministrationItem] = []
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(wx.StaticText(self, label="Manage your Home Assistant setup."), 0, wx.ALL | wx.EXPAND, 10)
+        columns = wx.BoxSizer(wx.HORIZONTAL)
+        categories = wx.BoxSizer(wx.VERTICAL)
+        categories.Add(wx.StaticText(self, label="&Manage:"), 0, wx.BOTTOM, 4)
+        self.section = wx.ListBox(self, choices=list(LIVE_ADMIN_SECTIONS), style=wx.LB_SINGLE)
+        self.section.SetName("Administration categories")
+        self.section.SetSelection(0)
+        categories.Add(self.section, 1, wx.EXPAND)
+        columns.Add(categories, 0, wx.ALL | wx.EXPAND, 10)
+        records = wx.BoxSizer(wx.VERTICAL)
+        records.Add(wx.StaticText(self, label="&Items:"), 0, wx.BOTTOM, 4)
+        self.list = wx.ListBox(self, style=wx.LB_SINGLE)
+        self.list.SetName("Administration items")
+        records.Add(self.list, 1, wx.EXPAND)
+        columns.Add(records, 1, wx.ALL | wx.EXPAND, 10)
+        sizer.Add(columns, 1, wx.EXPAND)
+        sizer.Add(wx.StaticText(self, label="&Details:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        self.details = wx.TextCtrl(self, style=wx.TE_MULTILINE | wx.TE_READONLY)
+        self.details.SetName("Item details")
+        sizer.Add(self.details, 1, wx.ALL | wx.EXPAND, 10)
+        actions = wx.BoxSizer(wx.HORIZONTAL)
+        self.edit_button = wx.Button(self, label="&Edit...")
+        self.refresh_button = wx.Button(self, label="&Refresh")
+        close_button = wx.Button(self, wx.ID_CLOSE, "&Close")
+        for button in (
+            self.edit_button,
+            self.refresh_button,
+            close_button,
+        ):
+            actions.Add(button, 0, wx.RIGHT, 8)
+        sizer.Add(actions, 0, wx.ALL | wx.ALIGN_RIGHT, 10)
+        self.status = wx.StaticText(self, label="")
+        sizer.Add(self.status, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM | wx.EXPAND, 10)
+        self.SetSizer(sizer)
+        self.SetEscapeId(wx.ID_CLOSE)
+        self.CentreOnParent()
+        self.section.Bind(wx.EVT_LISTBOX, self.on_section_change)
+        self.list.Bind(wx.EVT_LISTBOX, self.on_item_change)
+        self.edit_button.Bind(wx.EVT_BUTTON, self.on_edit)
+        self.refresh_button.Bind(wx.EVT_BUTTON, self.on_refresh)
+        close_button.Bind(wx.EVT_BUTTON, lambda _event: self.EndModal(wx.ID_CLOSE))
+        self.Bind(wx.EVT_CLOSE, lambda _event: self.EndModal(wx.ID_CLOSE))
+        self.refresh_items()
+        self.section.SetFocus()
+
+    def selected_section(self) -> str:
+        return self.section.GetStringSelection()
+
+    def selected_item(self) -> AdministrationItem | None:
+        index = self.list.GetSelection()
+        if index == wx.NOT_FOUND or index >= len(self.items):
+            return None
+        return self.items[index]
+
+    def refresh_items(self, keep_id: str | None = None) -> None:
+        try:
+            self.items = self.controller.items(self.selected_section())
+        except HomeAssistantRequestError as error:
+            self.items = []
+            self.status.SetLabel(str(error))
+            self.announce(str(error))
+        self.list.Set([item.spoken_label() for item in self.items])
+        if self.items:
+            index = next(
+                (index for index, item in enumerate(self.items) if item.item_id == keep_id),
+                0,
+            )
+            self.list.SetSelection(index)
+        self.show_details()
+
+    def show_details(self) -> None:
+        item = self.selected_item()
+        self.details.SetValue(item.configuration_text() if item else "No items in this category.")
+        self.edit_button.Enable(bool(item and self.controller.can_edit(item)))
+
+    def on_section_change(self, _event: wx.CommandEvent) -> None:
+        self.refresh_items()
+
+    def on_item_change(self, _event: wx.CommandEvent) -> None:
+        self.show_details()
+
+    def on_edit(self, _event: wx.CommandEvent) -> None:
+        item = self.selected_item()
+        if item is None:
+            return
+        if not self.controller.can_edit(item):
+            self.status.SetLabel(
+                f"{item.name} does not expose configuration that can be edited here."
+            )
+            return
+        try:
+            configuration = self.controller.configuration(item)
+            dialog = LiveJsonEditorDialog(self, item, configuration)
+            if dialog.ShowModal() == wx.ID_OK:
+                confirmation = wx.MessageDialog(
+                    self,
+                    f"Save the edited configuration for {item.name}?",
+                    "Confirm configuration save",
+                    wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
+                )
+                accepted = confirmation.ShowModal() == wx.ID_YES
+                confirmation.Destroy()
+                if accepted:
+                    message = self.controller.save_configuration(item, dialog.value())
+                    self.refresh_items(item.item_id)
+                    self.status.SetLabel(message)
+                    self.announce(message)
+            dialog.Destroy()
+        except (HomeAssistantRequestError, ValueError) as error:
+            self.status.SetLabel(str(error))
+            self.announce(str(error))
+        self.list.SetFocus()
+
+    def on_refresh(self, _event: wx.CommandEvent) -> None:
+        try:
+            self.controller.refresh()
+            self.refresh_items()
+            self.status.SetLabel("Administration refreshed.")
+        except HomeAssistantRequestError as error:
+            self.status.SetLabel(str(error))
+        self.list.SetFocus()
