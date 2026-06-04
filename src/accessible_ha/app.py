@@ -15,3 +15,7 @@ def main() -> None:
     wx.CallAfter(frame.activate_initial_focus)
     wx.CallAfter(frame.restore_saved_connection)
     app.MainLoop()
+
+
+if __name__ == "__main__":
+    main()
