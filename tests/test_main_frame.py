@@ -200,10 +200,31 @@ class MainFrameTests(unittest.TestCase):
             frame.item_list.Set([entity.spoken_label()])
             frame.item_list.SetSelection(0)
             frame.on_selection(None)
-            self.assertEqual(frame.more_actions_menu_item.GetItemLabel(), "More actions...")
-            self.assertIn("Context menu: more actions.", frame.status_bar.GetStatusText())
+            self.assertEqual(frame.more_actions_menu_item.GetItemLabel(), "More actions... (Option+M)")
+            self.assertIn("Context menu or Option M: more actions.", frame.status_bar.GetStatusText())
             self.assertNotIn("Shift F10", frame.status_bar.GetStatusText())
             frame.Destroy()
+
+    def test_macos_option_m_opens_more_actions(self) -> None:
+        with patch("accessible_ha.gui.main_frame.platform.system", return_value="Darwin"):
+            frame = MainFrame(DemoEntityController(), self.config)
+            with patch.object(frame, "on_item_context_menu") as context:
+                event = Mock()
+                event.GetKeyCode.return_value = ord("M")
+                event.AltDown.return_value = True
+                event.ShiftDown.return_value = False
+                event.ControlDown.return_value = False
+                event.MetaDown.return_value = False
+                frame.on_item_key(event)
+            context.assert_called_once_with(None)
+            frame.Destroy()
+
+    def test_macos_context_menu_bridge_is_refreshed_with_action_menu(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        frame.macos_context_menu = Mock()
+        frame.update_action_menu()
+        frame.macos_context_menu.refresh.assert_called_once_with()
+        frame.Destroy()
 
     def test_context_menu_uses_event_position_for_pointer_invocation(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
