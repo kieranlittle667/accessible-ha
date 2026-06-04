@@ -99,6 +99,24 @@ builds, set `MACOS_CODESIGN_IDENTITY` to an Apple signing identity before
 running `scripts/build-macos-app.py`; notarization and DMG packaging are a
 separate release step.
 
+For a free local signing identity, create a self-signed certificate in Keychain
+Access:
+
+1. Open Keychain Access and choose Certificate Assistant > Create a Certificate.
+2. Set the name to `Accessible HA Local Code Signing`.
+3. Set Identity Type to Self Signed Root and Certificate Type to Code Signing.
+4. Create it in the login keychain, then set the certificate to Always Trust for
+   Code Signing.
+
+Then build with:
+
+```bash
+MACOS_CODESIGN_IDENTITY="Accessible HA Local Code Signing" python scripts/build-macos-app.py
+```
+
+This does not require an Apple Developer account. It is intended for stable
+local testing on your Mac, not notarized public distribution.
+
 GitHub Actions runs the test suite on macOS and Windows for pull requests.
 Tagged releases and manual runs build both platform artifacts.
 
