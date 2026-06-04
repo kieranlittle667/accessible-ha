@@ -233,11 +233,24 @@ class MainFrameTests(unittest.TestCase):
         credentials = DummyCredentialStore("vaulted-token")
         frame = MainFrame(DemoEntityController(), self.config, credentials)
         client = DummyClient([Entity("light.hall", "Hall light", "on")])
-        with patch("accessible_ha.gui.main_frame.HomeAssistantRestClient", return_value=client):
-            frame.restore_saved_connection()
+        with (
+            patch("accessible_ha.gui.main_frame.HomeAssistantRestClient", return_value=client),
+            patch("accessible_ha.gui.main_frame.wx.CallAfter", side_effect=lambda func, *args: func(*args)),
+        ):
+            frame._restore_saved_connection_worker(ConnectionSettings.create("https://ha.example"))
         self.assertIsInstance(frame.controller, LiveEntityController)
         self.assertEqual(credentials.loaded_url, "https://ha.example")
         self.assertEqual(frame.instance_label.GetLabel(), "Instance: https://ha.example")
+        frame.Destroy()
+
+    @patch("accessible_ha.gui.main_frame.threading.Thread")
+    def test_saved_connection_restore_starts_background_worker(self, thread) -> None:
+        self.config.Write(SAVED_INSTANCE_URL_KEY, "https://ha.example")
+        frame = MainFrame(DemoEntityController(), self.config, DummyCredentialStore("token"))
+        frame.restore_saved_connection()
+        thread.assert_called_once()
+        self.assertTrue(thread.call_args.kwargs["daemon"])
+        thread.return_value.start.assert_called_once_with()
         frame.Destroy()
 
     def test_global_hotkey_registration_uses_saved_shortcut_and_can_raise_window(self) -> None:

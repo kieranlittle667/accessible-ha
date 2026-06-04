@@ -8,12 +8,9 @@ import time
 import wx
 
 from accessible_ha.accessibility.speech import ScreenReaderOutput
-from accessible_ha.administration import DemoAdministrationController, LiveAdministrationController
+from accessible_ha.administration import DemoAdministrationController
 from accessible_ha.demo import DemoEntityController
-from accessible_ha.gui.administration import AdministrationDialog, LiveAdministrationDialog
-from accessible_ha.gui.developer import DeveloperToolsDialog
-from accessible_ha.gui.dialogs import ConnectionDialog, EntityDetailsDialog, SecondaryControlDialog
-from accessible_ha.gui.settings import HotkeyValidationError, SettingsDialog, parse_global_hotkey
+from accessible_ha.gui.settings import HotkeyValidationError, parse_global_hotkey
 from accessible_ha.homeassistant.connection import ConnectionSettings, ConnectionValidationError
 from accessible_ha.homeassistant.live_controller import LiveEntityController
 from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError, HomeAssistantRestClient
@@ -535,6 +532,8 @@ class MainFrame(wx.Frame):
         self.show_secondary_control(item, control)
 
     def show_secondary_control(self, entity: Entity, control) -> None:
+        from accessible_ha.gui.dialogs import SecondaryControlDialog
+
         dialog = SecondaryControlDialog(self, entity, control)
         if dialog.ShowModal() == wx.ID_OK:
             self.execute_entity_action(entity, control.action, dialog.selected_value())
@@ -570,6 +569,8 @@ class MainFrame(wx.Frame):
         self.execute_entity_action(item, action)
 
     def show_details(self, item: Entity | ActivityEntry) -> None:
+        from accessible_ha.gui.dialogs import EntityDetailsDialog
+
         details = EntityDetailsDialog(self, item)
         details.ShowModal()
         details.Destroy()
@@ -696,6 +697,8 @@ class MainFrame(wx.Frame):
         dialog.Destroy()
 
     def on_view_settings(self, _event: wx.CommandEvent) -> None:
+        from accessible_ha.gui.settings import SettingsDialog
+
         domains = self.entity_collection.domains()
         dialog = SettingsDialog(self, domains, self.hidden_domains, self.global_hotkey_text)
         if dialog.ShowModal() == wx.ID_OK:
@@ -729,34 +732,76 @@ class MainFrame(wx.Frame):
                 wx.EndBusyCursor()
             if entered_token:
                 self.credentials.save_api_token(settings.base_url, entered_token)
-            self._save_connection_location(settings)
-            self.controller = live_controller
-            self.entity_collection = collection
-            self._apply_favourites()
-            self.instance_label.SetLabel(f"Instance: {settings.base_url}")
-            self.rebuild_view_list(self.current_view())
-            self.refresh_views()
-            self._update_logbook_polling()
-            message = f"Connected to Home Assistant. Loaded {len(collection.all())} entities."
-            self.status_bar.SetStatusText(message)
-            if announce:
-                self.announce_after_focus(message)
+            self._finish_live_connection(settings, live_controller, collection, announce)
             return True
         except CredentialStoreUnavailable as error:
-            self.status_bar.SetStatusText(str(error))
+            self._set_connection_status(str(error), announce)
         except HomeAssistantRequestError as error:
-            self.status_bar.SetStatusText(str(error))
-            if announce:
-                self.announce_after_focus(str(error))
+            self._set_connection_status(str(error), announce)
         return False
+
+    def _finish_live_connection(
+        self,
+        settings: ConnectionSettings,
+        live_controller: LiveEntityController,
+        collection: EntityCollection,
+        announce: bool,
+    ) -> None:
+        if self.closing:
+            return
+        self._save_connection_location(settings)
+        self.controller = live_controller
+        self.entity_collection = collection
+        self._apply_favourites()
+        self.instance_label.SetLabel(f"Instance: {settings.base_url}")
+        self.rebuild_view_list(self.current_view())
+        self.refresh_views()
+        self._update_logbook_polling()
+        message = f"Connected to Home Assistant. Loaded {len(collection.all())} entities."
+        self._set_connection_status(message, announce)
+
+    def _set_connection_status(self, message: str, announce: bool) -> None:
+        if self.closing:
+            return
+        self.status_bar.SetStatusText(message)
+        if announce:
+            self.announce_after_focus(message)
 
     def restore_saved_connection(self) -> None:
         settings = self._saved_connection_settings()
         if settings is None:
             return
-        self._connect_live(settings, announce=False)
+        threading.Thread(
+            target=self._restore_saved_connection_worker,
+            args=(settings,),
+            daemon=True,
+        ).start()
+
+    def _restore_saved_connection_worker(self, settings: ConnectionSettings) -> None:
+        try:
+            token = self.credentials.load_api_token(settings.base_url)
+            if not token:
+                wx.CallAfter(
+                    self._set_connection_status,
+                    "No saved Home Assistant token found.",
+                    False,
+                )
+                return
+            live_controller = LiveEntityController(HomeAssistantRestClient(settings, token))
+            collection = live_controller.refresh()
+            wx.CallAfter(
+                self._finish_live_connection,
+                settings,
+                live_controller,
+                collection,
+                False,
+            )
+        except (CredentialStoreUnavailable, HomeAssistantRequestError) as error:
+            wx.CallAfter(self._set_connection_status, str(error), False)
 
     def on_connect(self, _event: wx.CommandEvent) -> None:
+        from accessible_ha.gui.dialogs import ConnectionDialog
+
         saved = self.config.Read(SAVED_INSTANCE_URL_KEY, "https://homeassistant.local:8123")
         dialog = ConnectionDialog(self, saved)
         if dialog.ShowModal() == wx.ID_OK:
@@ -764,6 +809,9 @@ class MainFrame(wx.Frame):
         dialog.Destroy()
 
     def on_administration(self, _event: wx.CommandEvent) -> None:
+        from accessible_ha.administration import LiveAdministrationController
+        from accessible_ha.gui.administration import AdministrationDialog, LiveAdministrationDialog
+
         if isinstance(self.controller, LiveEntityController):
             dialog = LiveAdministrationDialog(
                 self,
@@ -782,6 +830,8 @@ class MainFrame(wx.Frame):
         self.item_list.SetFocus()
 
     def on_developer_tools(self, _event: wx.CommandEvent) -> None:
+        from accessible_ha.gui.developer import DeveloperToolsDialog
+
         if not isinstance(self.controller, LiveEntityController):
             message = "Connect to Home Assistant before using Developer Tools."
             self.status_bar.SetStatusText(message)
