@@ -85,6 +85,23 @@ open "dist/macos/Accessible Home Assistant.app"
 The packaged app should appear in the Dock, app switcher, menu bar, and system
 dialogs as `Accessible Home Assistant`.
 
+On Windows, build the local PyInstaller folder from an activated environment:
+
+```powershell
+python scripts/build-windows-app.py
+```
+
+The Windows build includes the Tolk and NVDA Controller Client DLLs from
+`resources/`.
+
+The macOS build is ad-hoc signed by default for local testing. For release
+builds, set `MACOS_CODESIGN_IDENTITY` to an Apple signing identity before
+running `scripts/build-macos-app.py`; notarization and DMG packaging are a
+separate release step.
+
+GitHub Actions runs the test suite on macOS and Windows for pull requests.
+Tagged releases and manual runs build both platform artifacts.
+
 ## Connecting Securely
 
 Create a long-lived access token from your Home Assistant profile and enter it

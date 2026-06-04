@@ -90,10 +90,11 @@ def update_info_plist(app_path: Path) -> None:
 
 
 def ad_hoc_sign(app_path: Path) -> None:
+    identity = os.environ.get("MACOS_CODESIGN_IDENTITY", "-")
     env = os.environ.copy()
     subprocess.run(["xattr", "-cr", str(app_path)], check=False, env=env)
     subprocess.run(
-        ["codesign", "--force", "--deep", "--sign", "-", str(app_path)],
+        ["codesign", "--force", "--deep", "--sign", identity, str(app_path)],
         check=True,
         env=env,
     )
