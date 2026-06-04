@@ -192,6 +192,46 @@ class MainFrameTests(unittest.TestCase):
         self.assertEqual(context.call_count, 2)
         frame.Destroy()
 
+    def test_macos_more_actions_uses_context_menu_copy(self) -> None:
+        with patch("accessible_ha.gui.main_frame.platform.system", return_value="Darwin"):
+            frame = MainFrame(DemoEntityController(), self.config)
+            entity = frame.entity_collection.in_domains("light")[0]
+            frame.items = [entity]
+            frame.item_list.Set([entity.spoken_label()])
+            frame.item_list.SetSelection(0)
+            frame.on_selection(None)
+            self.assertEqual(frame.more_actions_menu_item.GetItemLabel(), "More actions...")
+            self.assertIn("Context menu: more actions.", frame.status_bar.GetStatusText())
+            self.assertNotIn("Shift F10", frame.status_bar.GetStatusText())
+            frame.Destroy()
+
+    def test_context_menu_uses_event_position_for_pointer_invocation(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        entity = frame.entity_collection.in_domains("light")[0]
+        frame.items = [entity]
+        frame.item_list.Set([entity.spoken_label()])
+        frame.item_list.SetSelection(0)
+        event = Mock()
+        event.GetPosition.return_value = wx.Point(40, 50)
+        with (
+            patch.object(frame.item_list, "ScreenToClient", return_value=wx.Point(4, 5)),
+            patch.object(frame.item_list, "PopupMenu") as popup,
+        ):
+            frame.on_item_context_menu(event)
+        self.assertEqual(popup.call_args.args[1], wx.Point(4, 5))
+        frame.Destroy()
+
+    def test_context_menu_has_keyboard_position_without_pointer_event(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        entity = frame.entity_collection.in_domains("light")[0]
+        frame.items = [entity]
+        frame.item_list.Set([entity.spoken_label()])
+        frame.item_list.SetSelection(0)
+        with patch.object(frame.item_list, "PopupMenu") as popup:
+            frame.on_item_context_menu(None)
+        self.assertIsInstance(popup.call_args.args[1], wx.Point)
+        frame.Destroy()
+
     def test_entity_domain_view_is_alphabetical_and_can_be_hidden(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
         frame.go_to_view(frame.view_order.index("Lights"))

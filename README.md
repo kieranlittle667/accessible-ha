@@ -15,7 +15,9 @@ testing and feedback from its user.
   entity type in your Home Assistant instance.
 - Lets you operate entities from the keyboard: `Enter` or `Space` uses the
   main action, `Shift+Enter` opens an adjustable control such as volume or
-  brightness, and `Shift+F10` opens all available actions.
+  brightness, and the item context menu opens all available actions. On macOS,
+  use right-click, Control-click, or VoiceOver `VO+Shift+M`; on Windows,
+  `Shift+F10` and the Applications key are also supported.
 - Supports useful controls including lights, locks, climate controls, media
   players, fans, covers, buttons, selects, number inputs, updates, scripts,
   automations and scenes.
