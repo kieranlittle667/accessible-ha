@@ -71,6 +71,18 @@ Run the tests with:
 python -m pytest -q
 ```
 
+When running from source on macOS, the app switcher may show `Python` because
+the foreground application is the Python interpreter. Build the local `.app`
+bundle to test the real macOS app identity:
+
+```bash
+python scripts/build-macos-app.py
+open "dist/macos/Accessible Home Assistant.app"
+```
+
+The packaged app should appear in the Dock, app switcher, menu bar, and system
+dialogs as `Accessible Home Assistant`.
+
 ## Connecting Securely
 
 Create a long-lived access token from your Home Assistant profile and enter it
