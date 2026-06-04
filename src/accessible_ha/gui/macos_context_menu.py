@@ -19,6 +19,7 @@ class MacNativeContextMenu:
         self._objc = None
         self._target = None
         self._view = None
+        self._menu_targets = []
         self._menu = None
 
     def install(self) -> bool:
@@ -35,6 +36,7 @@ class MacNativeContextMenu:
         self._appkit = AppKit
         self._objc = objc
         self._view = objc.objc_object(c_void_p=int(handle))
+        self._menu_targets = self._discover_menu_targets(self._view)
         target_class = _target_class(AppKit.NSObject, objc)
         self._target = target_class.alloc().init()
         self._target.setBridge_(self)
@@ -42,13 +44,13 @@ class MacNativeContextMenu:
         return True
 
     def refresh(self) -> None:
-        if self._appkit is None or self._target is None or self._view is None:
+        if self._appkit is None or self._target is None or not self._menu_targets:
             return
 
         item = self.frame.selected_item()
         if item is None:
             self._menu = None
-            self._view.setMenu_(None)
+            self._set_menu(None)
             return
 
         menu = self._appkit.NSMenu.alloc().initWithTitle_("Actions")
@@ -63,13 +65,47 @@ class MacNativeContextMenu:
             menu.addItem_(menu_item)
 
         self._menu = menu
-        self._view.setMenu_(menu)
+        self._set_menu(menu)
 
     def perform(self, action: str) -> None:
         item = self.frame.selected_item()
         if item is None:
             return
         self.frame.execute_item_context_action(item, action)
+
+    def _discover_menu_targets(self, view) -> list:
+        targets = []
+        for candidate in (
+            view,
+            _call_if_available(view, "contentView"),
+            _call_if_available(view, "documentView"),
+        ):
+            if candidate is None or any(candidate is target for target in targets):
+                continue
+            if _responds_to(candidate, "setMenu:"):
+                targets.append(candidate)
+        return targets
+
+    def _set_menu(self, menu) -> None:
+        for target in self._menu_targets:
+            target.setMenu_(menu)
+
+
+def _call_if_available(target, selector: str):
+    method_name = selector.rstrip(":")
+    if not hasattr(target, method_name):
+        return None
+    try:
+        return getattr(target, method_name)()
+    except Exception:
+        return None
+
+
+def _responds_to(target, selector: str) -> bool:
+    try:
+        return bool(target.respondsToSelector_(selector))
+    except Exception:
+        return hasattr(target, selector.rstrip(":") + "_")
 
 
 def _target_class(ns_object, objc):
