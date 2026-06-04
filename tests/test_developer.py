@@ -9,13 +9,14 @@ from accessible_ha.gui.developer import (
     RepresentedStateEditorDialog,
     StatesDialog,
 )
+from tests.wx_test_app import get_wx_app
 from accessible_ha.models import Entity
 
 
 class DeveloperToolsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.app = wx.App(False)
+        cls.app = get_wx_app()
 
     def test_action_runner_presents_actions_targets_and_fields(self) -> None:
         parent = wx.Frame(None)

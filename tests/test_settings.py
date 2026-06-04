@@ -10,12 +10,13 @@ from accessible_ha.gui.settings import (
     SettingsDialog,
     parse_global_hotkey,
 )
+from tests.wx_test_app import get_wx_app
 
 
 class ViewSettingsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.app = wx.App(False)
+        cls.app = get_wx_app()
 
     def test_domain_visibility_uses_one_plain_list_and_toggle(self) -> None:
         frame = wx.Frame(None)

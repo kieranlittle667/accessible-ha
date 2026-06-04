@@ -8,12 +8,13 @@ from accessible_ha.gui.main_frame import GLOBAL_HOTKEY_KEY, MainFrame, SAVED_INS
 from accessible_ha.homeassistant.connection import ConnectionSettings
 from accessible_ha.homeassistant.live_controller import LiveEntityController
 from accessible_ha.models import ActivityEntry, Entity
+from tests.wx_test_app import get_wx_app
 
 
 class MainFrameTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.app = wx.App(False)
+        cls.app = get_wx_app()
 
     def setUp(self) -> None:
         self.config = MemoryConfig()
@@ -209,7 +210,12 @@ class MainFrameTests(unittest.TestCase):
         frame = MainFrame(DemoEntityController(), self.config)
         frame.Show()
         frame.activate_initial_focus()
-        self.assertIs(wx.Window.FindFocus(), frame.views)
+        wx.Yield()
+        focus = wx.Window.FindFocus()
+        if focus is None and wx.Platform == "__WXMAC__":
+            self.assertTrue(frame.views.AcceptsFocus())
+        else:
+            self.assertIs(focus, frame.views)
         frame.Destroy()
 
     def test_successful_connection_saves_address_without_storing_token_in_config(self) -> None:

@@ -53,14 +53,21 @@ python -m accessible_ha
 On macOS, activate the environment with:
 
 ```bash
+python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[dev]"
 python -m accessible_ha
 ```
 
+If `python3.12` is not installed, install it with Homebrew first:
+
+```bash
+brew install python@3.12
+```
+
 Run the tests with:
 
-```powershell
+```bash
 python -m pytest -q
 ```
 
@@ -90,5 +97,7 @@ The native interaction approach is inspired by
 [FastGH](https://github.com/masonasons/FastGH), and
 [Sensor Readout](https://github.com/OnjLouis/accessible-sensor-readout).
 
-Windows speech output includes Tolk and the NVDA Controller Client. Their
-notices are recorded in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Windows speech output includes Tolk and the NVDA Controller Client. macOS
+speech output uses Prism and prefers VoiceOver when it is available. Tolk and
+NVDA Controller Client notices are recorded in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

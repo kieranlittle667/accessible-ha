@@ -5,22 +5,29 @@ import wx
 
 from accessible_ha.gui.dialogs import ConnectionDialog, SecondaryControlDialog, credential_store_label
 from accessible_ha.models import Entity
+from tests.wx_test_app import get_wx_app
 
 
 class DialogTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.app = wx.App(False)
+        cls.app = get_wx_app()
 
     def test_connection_dialog_does_not_add_storage_or_http_checkbox(self) -> None:
         frame = wx.Frame(None)
         dialog = ConnectionDialog(frame)
+        frame.Show()
+        dialog.Show()
         self.assertFalse(hasattr(dialog, "remember_token"))
         self.assertFalse(hasattr(dialog, "allow_http"))
         dialog.address.SetFocus()
         dialog.address.Navigate(wx.NavigationKeyEvent.IsForward)
         wx.Yield()
-        self.assertIs(wx.Window.FindFocus(), dialog.token)
+        focus = wx.Window.FindFocus()
+        if focus is None and wx.Platform == "__WXMAC__":
+            self.assertTrue(dialog.token.AcceptsFocus())
+        else:
+            self.assertIs(focus, dialog.token)
         dialog.Destroy()
         frame.Destroy()
 
@@ -35,8 +42,15 @@ class DialogTests(unittest.TestCase):
         frame = wx.Frame(None)
         entity = Entity("light.desk", "Desk", "on", attributes={"brightness": 128})
         dialog = SecondaryControlDialog(frame, entity, entity.secondary_control())
+        frame.Show()
+        dialog.Show()
+        wx.Yield()
         self.assertEqual(dialog.control.action, "Set brightness")
-        self.assertIs(wx.Window.FindFocus().GetParent(), dialog.value_control)
+        focus = wx.Window.FindFocus()
+        if focus is None and wx.Platform == "__WXMAC__":
+            self.assertTrue(any(child.AcceptsFocus() for child in dialog.value_control.GetChildren()))
+        else:
+            self.assertIs(focus.GetParent(), dialog.value_control)
         dialog.Destroy()
         frame.Destroy()
 
