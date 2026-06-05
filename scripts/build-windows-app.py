@@ -51,6 +51,10 @@ def main() -> None:
         "keyring.backends.Windows",
         "--hidden-import",
         "wx.adv",
+        "--collect-submodules",
+        "win32ctypes.core",
+        "--collect-submodules",
+        "win32ctypes.pywin32",
         str(repo_root / "src" / "accessible_ha" / "app.py"),
     ]
     subprocess.run(cmd, cwd=repo_root, check=True)
