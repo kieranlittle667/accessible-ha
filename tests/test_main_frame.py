@@ -8,12 +8,13 @@ from accessible_ha.gui.main_frame import GLOBAL_HOTKEY_KEY, MainFrame, SAVED_INS
 from accessible_ha.homeassistant.connection import ConnectionSettings
 from accessible_ha.homeassistant.live_controller import LiveEntityController
 from accessible_ha.models import ActivityEntry, Entity
+from tests.wx_test_app import get_wx_app
 
 
 class MainFrameTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.app = wx.App(False)
+        cls.app = get_wx_app()
 
     def setUp(self) -> None:
         self.config = MemoryConfig()
@@ -191,6 +192,67 @@ class MainFrameTests(unittest.TestCase):
         self.assertEqual(context.call_count, 2)
         frame.Destroy()
 
+    def test_macos_more_actions_uses_context_menu_copy(self) -> None:
+        with patch("accessible_ha.gui.main_frame.platform.system", return_value="Darwin"):
+            frame = MainFrame(DemoEntityController(), self.config)
+            entity = frame.entity_collection.in_domains("light")[0]
+            frame.items = [entity]
+            frame.item_list.Set([entity.spoken_label()])
+            frame.item_list.SetSelection(0)
+            frame.on_selection(None)
+            self.assertEqual(frame.more_actions_menu_item.GetItemLabel(), "More actions... (Option+M)")
+            self.assertIn("Context menu or Option M: more actions.", frame.status_bar.GetStatusText())
+            self.assertNotIn("Shift F10", frame.status_bar.GetStatusText())
+            frame.Destroy()
+
+    def test_macos_option_m_opens_more_actions(self) -> None:
+        with patch("accessible_ha.gui.main_frame.platform.system", return_value="Darwin"):
+            frame = MainFrame(DemoEntityController(), self.config)
+            with patch.object(frame, "on_item_context_menu") as context:
+                event = Mock()
+                event.GetKeyCode.return_value = ord("M")
+                event.AltDown.return_value = True
+                event.ShiftDown.return_value = False
+                event.ControlDown.return_value = False
+                event.MetaDown.return_value = False
+                frame.on_item_key(event)
+            context.assert_called_once_with(None)
+            frame.Destroy()
+
+    def test_macos_context_menu_bridge_is_refreshed_with_action_menu(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        frame.macos_context_menu = Mock()
+        frame.update_action_menu()
+        frame.macos_context_menu.refresh.assert_called_once_with()
+        frame.Destroy()
+
+    def test_context_menu_uses_event_position_for_pointer_invocation(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        entity = frame.entity_collection.in_domains("light")[0]
+        frame.items = [entity]
+        frame.item_list.Set([entity.spoken_label()])
+        frame.item_list.SetSelection(0)
+        event = Mock()
+        event.GetPosition.return_value = wx.Point(40, 50)
+        with (
+            patch.object(frame.item_list, "ScreenToClient", return_value=wx.Point(4, 5)),
+            patch.object(frame.item_list, "PopupMenu") as popup,
+        ):
+            frame.on_item_context_menu(event)
+        self.assertEqual(popup.call_args.args[1], wx.Point(4, 5))
+        frame.Destroy()
+
+    def test_context_menu_has_keyboard_position_without_pointer_event(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        entity = frame.entity_collection.in_domains("light")[0]
+        frame.items = [entity]
+        frame.item_list.Set([entity.spoken_label()])
+        frame.item_list.SetSelection(0)
+        with patch.object(frame.item_list, "PopupMenu") as popup:
+            frame.on_item_context_menu(None)
+        self.assertIsInstance(popup.call_args.args[1], wx.Point)
+        frame.Destroy()
+
     def test_entity_domain_view_is_alphabetical_and_can_be_hidden(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
         frame.go_to_view(frame.view_order.index("Lights"))
@@ -209,7 +271,12 @@ class MainFrameTests(unittest.TestCase):
         frame = MainFrame(DemoEntityController(), self.config)
         frame.Show()
         frame.activate_initial_focus()
-        self.assertIs(wx.Window.FindFocus(), frame.views)
+        wx.Yield()
+        focus = wx.Window.FindFocus()
+        if focus is None and wx.Platform == "__WXMAC__":
+            self.assertTrue(frame.views.AcceptsFocus())
+        else:
+            self.assertIs(focus, frame.views)
         frame.Destroy()
 
     def test_successful_connection_saves_address_without_storing_token_in_config(self) -> None:

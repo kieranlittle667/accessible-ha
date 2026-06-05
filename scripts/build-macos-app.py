@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Build a local macOS .app bundle with PyInstaller."""
+
+from __future__ import annotations
+
+import os
+import plistlib
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+
+APP_NAME = "Accessible Home Assistant"
+BUNDLE_ID = "com.kieranlittle.accessible-ha"
+MINIMUM_MACOS = "12.0"
+
+
+def main() -> None:
+    if sys.platform != "darwin":
+        raise SystemExit("macOS app bundles can only be built on macOS.")
+
+    repo_root = Path(__file__).resolve().parents[1]
+    dist_dir = repo_root / "dist" / "macos"
+    build_dir = repo_root / "build" / "pyinstaller" / "macos"
+    spec_dir = repo_root / "build" / "pyinstaller" / "spec"
+    app_path = dist_dir / f"{APP_NAME}.app"
+
+    for path in (app_path, build_dir):
+        if path.exists():
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+    dist_dir.mkdir(parents=True, exist_ok=True)
+    build_dir.mkdir(parents=True, exist_ok=True)
+    spec_dir.mkdir(parents=True, exist_ok=True)
+
+    cmd = [
+        sys.executable,
+        "-m",
+        "PyInstaller",
+        "--name",
+        APP_NAME,
+        "--windowed",
+        "--noconfirm",
+        f"--distpath={dist_dir}",
+        f"--workpath={build_dir}",
+        f"--specpath={spec_dir}",
+        f"--osx-bundle-identifier={BUNDLE_ID}",
+        "--collect-all",
+        "prism",
+        "--hidden-import",
+        "keyring.backends.macOS",
+        "--hidden-import",
+        "wx.adv",
+        str(repo_root / "src" / "accessible_ha" / "app.py"),
+    ]
+    subprocess.run(cmd, cwd=repo_root, check=True)
+
+    if not app_path.exists():
+        raise SystemExit(f"PyInstaller did not create {app_path}")
+
+    update_info_plist(app_path)
+    ad_hoc_sign(app_path)
+    print(f"Built {app_path}")
+
+
+def update_info_plist(app_path: Path) -> None:
+    plist_path = app_path / "Contents" / "Info.plist"
+    with plist_path.open("rb") as file:
+        plist = plistlib.load(file)
+
+    plist.update(
+        {
+            "CFBundleName": APP_NAME,
+            "CFBundleDisplayName": APP_NAME,
+            "CFBundleIdentifier": BUNDLE_ID,
+            "CFBundleShortVersionString": "0.1.0",
+            "CFBundleVersion": "0.1.0",
+            "LSMinimumSystemVersion": MINIMUM_MACOS,
+            "LSApplicationCategoryType": "public.app-category.utilities",
+            "NSHighResolutionCapable": True,
+            "NSHumanReadableCopyright": "Copyright (c) 2026 Kieran Little.",
+        }
+    )
+
+    with plist_path.open("wb") as file:
+        plistlib.dump(plist, file)
+
+
+def ad_hoc_sign(app_path: Path) -> None:
+    identity = os.environ.get("MACOS_CODESIGN_IDENTITY", "-")
+    env = os.environ.copy()
+    subprocess.run(["xattr", "-cr", str(app_path)], check=False, env=env)
+    subprocess.run(
+        ["codesign", "--force", "--deep", "--sign", identity, str(app_path)],
+        check=True,
+        env=env,
+    )
+
+
+if __name__ == "__main__":
+    main()

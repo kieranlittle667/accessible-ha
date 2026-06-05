@@ -1,0 +1,77 @@
+name: Release Builds
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  macos-app:
+    name: macOS app
+    runs-on: macos-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install package
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Run tests
+        run: python -m pytest -q --tb=short
+
+      - name: Build app
+        run: python scripts/build-macos-app.py
+
+      - name: Package app
+        run: ditto -c -k --keepParent "dist/macos/Accessible Home Assistant.app" "dist/Accessible Home Assistant-macOS.zip"
+
+      - name: Upload app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Accessible Home Assistant-macOS
+          path: dist/Accessible Home Assistant-macOS.zip
+
+  windows-app:
+    name: Windows app
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install package
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Run tests
+        run: python -m pytest -q --tb=short
+
+      - name: Build app
+        run: python scripts/build-windows-app.py
+
+      - name: Package app
+        shell: pwsh
+        run: Compress-Archive -Path "dist/windows/Accessible Home Assistant" -DestinationPath "dist/Accessible Home Assistant-Windows.zip"
+
+      - name: Upload app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Accessible Home Assistant-Windows
+          path: dist/Accessible Home Assistant-Windows.zip

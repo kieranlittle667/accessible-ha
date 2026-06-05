@@ -15,7 +15,9 @@ testing and feedback from its user.
   entity type in your Home Assistant instance.
 - Lets you operate entities from the keyboard: `Enter` or `Space` uses the
   main action, `Shift+Enter` opens an adjustable control such as volume or
-  brightness, and `Shift+F10` opens all available actions.
+  brightness, and the item context menu opens all available actions. On macOS,
+  use right-click, Control-click, VoiceOver `VO+Shift+M`, or `Option+M`; on
+  Windows, `Shift+F10` and the Applications key are also supported.
 - Supports useful controls including lights, locks, climate controls, media
   players, fans, covers, buttons, selects, number inputs, updates, scripts,
   automations and scenes.
@@ -53,16 +55,70 @@ python -m accessible_ha
 On macOS, activate the environment with:
 
 ```bash
+python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[dev]"
 python -m accessible_ha
 ```
 
+If `python3.12` is not installed, install it with Homebrew first:
+
+```bash
+brew install python@3.12
+```
+
 Run the tests with:
 
-```powershell
+```bash
 python -m pytest -q
 ```
+
+When running from source on macOS, the app switcher may show `Python` because
+the foreground application is the Python interpreter. Build the local `.app`
+bundle to test the real macOS app identity:
+
+```bash
+python scripts/build-macos-app.py
+open "dist/macos/Accessible Home Assistant.app"
+```
+
+The packaged app should appear in the Dock, app switcher, menu bar, and system
+dialogs as `Accessible Home Assistant`.
+
+On Windows, build the local PyInstaller folder from an activated environment:
+
+```powershell
+python scripts/build-windows-app.py
+```
+
+The Windows build includes the Tolk and NVDA Controller Client DLLs from
+`resources/`.
+
+The macOS build is ad-hoc signed by default for local testing. For release
+builds, set `MACOS_CODESIGN_IDENTITY` to an Apple signing identity before
+running `scripts/build-macos-app.py`; notarization and DMG packaging are a
+separate release step.
+
+For a free local signing identity, create a self-signed certificate in Keychain
+Access:
+
+1. Open Keychain Access and choose Certificate Assistant > Create a Certificate.
+2. Set the name to `Accessible HA Local Code Signing`.
+3. Set Identity Type to Self Signed Root and Certificate Type to Code Signing.
+4. Create it in the login keychain, then set the certificate to Always Trust for
+   Code Signing.
+
+Then build with:
+
+```bash
+MACOS_CODESIGN_IDENTITY="Accessible HA Local Code Signing" python scripts/build-macos-app.py
+```
+
+This does not require an Apple Developer account. It is intended for stable
+local testing on your Mac, not notarized public distribution.
+
+GitHub Actions runs the test suite on macOS and Windows for pull requests.
+Tagged releases and manual runs build both platform artifacts.
 
 ## Connecting Securely
 
@@ -90,5 +146,7 @@ The native interaction approach is inspired by
 [FastGH](https://github.com/masonasons/FastGH), and
 [Sensor Readout](https://github.com/OnjLouis/accessible-sensor-readout).
 
-Windows speech output includes Tolk and the NVDA Controller Client. Their
-notices are recorded in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Windows speech output includes Tolk and the NVDA Controller Client. macOS
+speech output uses Prism and prefers VoiceOver when it is available. Tolk and
+NVDA Controller Client notices are recorded in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

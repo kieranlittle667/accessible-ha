@@ -10,6 +10,8 @@ def main() -> None:
     from accessible_ha.gui.main_frame import MainFrame
 
     app = wx.App(redirect=False)
+    app.SetAppName("Accessible Home Assistant")
+    app.SetVendorName("Kieran Little")
     frame = MainFrame(DemoEntityController())
     frame.Show()
     wx.CallAfter(frame.activate_initial_focus)

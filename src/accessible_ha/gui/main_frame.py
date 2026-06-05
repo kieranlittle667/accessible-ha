@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import platform
 import threading
 import time
 
@@ -47,6 +48,7 @@ class MainFrame(wx.Frame):
         self.typeahead_text = ""
         self.typeahead_last_at: float | None = None
         self.typeahead_target: wx.ListBox | None = None
+        self.macos_context_menu = None
         self.items: list[Entity | ActivityEntry] = []
         self.config = config or wx.Config("Accessible Home Assistant")
         self.global_hotkey_text = self.config.Read(GLOBAL_HOTKEY_KEY, "")
@@ -62,6 +64,7 @@ class MainFrame(wx.Frame):
         self._build_ui()
         self._build_menu()
         self._bind_events()
+        self._install_macos_context_menu()
         self.Bind(wx.EVT_CLOSE, self.on_close)
         self.logbook_timer = wx.Timer(self)
         self.logbook_refresh_in_progress = False
@@ -142,10 +145,10 @@ class MainFrame(wx.Frame):
         self.secondary_menu_item = actions.Append(
             -1, "No secondary control\tShift+Return"
         )
-        more = actions.Append(-1, "More actions...\tShift+F10")
+        self.more_actions_menu_item = actions.Append(-1, self._more_actions_menu_label())
         self.Bind(wx.EVT_MENU, self.on_primary_action, self.primary_menu_item)
         self.Bind(wx.EVT_MENU, self.on_secondary_action, self.secondary_menu_item)
-        self.Bind(wx.EVT_MENU, self.on_item_context_menu, more)
+        self.Bind(wx.EVT_MENU, self.on_item_context_menu, self.more_actions_menu_item)
         bar.Append(actions, "A&ctions")
 
         administration = wx.Menu()
@@ -170,8 +173,36 @@ class MainFrame(wx.Frame):
         self.item_list.Bind(wx.EVT_LISTBOX, self.on_selection)
         self.item_list.Bind(wx.EVT_CONTEXT_MENU, self.on_item_context_menu)
 
+    def _install_macos_context_menu(self) -> None:
+        if not self._is_macos():
+            return
+        try:
+            from accessible_ha.gui.macos_context_menu import MacNativeContextMenu
+        except ImportError:
+            return
+        bridge = MacNativeContextMenu(self)
+        if bridge.install():
+            self.macos_context_menu = bridge
+
+    def _refresh_macos_context_menu(self) -> None:
+        if self.macos_context_menu is not None:
+            self.macos_context_menu.refresh()
+
     def current_view(self) -> str:
         return self.views.GetStringSelection()
+
+    def _is_macos(self) -> bool:
+        return platform.system() == "Darwin"
+
+    def _more_actions_menu_label(self) -> str:
+        if self._is_macos():
+            return "More actions... (Option+M)"
+        return "More actions...\tShift+F10"
+
+    def _more_actions_status_hint(self) -> str:
+        if self._is_macos():
+            return "Context menu or Option M: more actions."
+        return "Shift F10: more actions."
 
     def _available_views(self) -> list[str]:
         self.domain_views = {
@@ -308,6 +339,7 @@ class MainFrame(wx.Frame):
         self.primary_menu_item.Enable(primary_enabled)
         self.secondary_menu_item.SetItemLabel(f"{secondary_label}\tShift+Return")
         self.secondary_menu_item.Enable(secondary_enabled)
+        self._refresh_macos_context_menu()
 
     def refresh_views(self) -> None:
         selected = self.selected_item()
@@ -408,7 +440,7 @@ class MainFrame(wx.Frame):
             secondary = control.action if control is not None else "no secondary control"
             self.status_bar.SetStatusText(
                 f"{item.spoken_label()}. Enter: {item.primary_action()}. "
-                f"Shift Enter: {secondary}. Shift F10: more actions."
+                f"Shift Enter: {secondary}. {self._more_actions_status_hint()}"
             )
         elif item:
             self.status_bar.SetStatusText(f"{item.spoken_label()}. Press Enter for details.")
@@ -426,12 +458,21 @@ class MainFrame(wx.Frame):
         if (
             event.GetKeyCode() == wx.WXK_F10 and event.ShiftDown()
             or event.GetKeyCode() == getattr(wx, "WXK_WINDOWS_MENU", -1)
+            or self._is_macos_option_m(event)
         ):
             self.on_item_context_menu(None)
             return
         if self._handle_typeahead_key(event, self.item_list):
             return
         event.Skip()
+
+    def _is_macos_option_m(self, event: wx.KeyEvent) -> bool:
+        if not self._is_macos() or not event.AltDown() or event.ShiftDown():
+            return False
+        if event.ControlDown() or event.MetaDown():
+            return False
+        key = event.GetKeyCode()
+        return key in (ord("M"), ord("m"))
 
     def _handle_typeahead_key(self, event: wx.KeyEvent, target: wx.ListBox) -> bool:
         if event.ControlDown() or event.AltDown() or event.MetaDown():
@@ -540,13 +581,27 @@ class MainFrame(wx.Frame):
         dialog.Destroy()
         self.item_list.SetFocus()
 
-    def on_item_context_menu(self, _event: wx.Event | None) -> None:
+    def _context_menu_position(self, event: wx.Event | None) -> wx.Point:
+        if event is not None and hasattr(event, "GetPosition"):
+            position = event.GetPosition()
+            if position.x >= 0 and position.y >= 0:
+                return self.item_list.ScreenToClient(position)
+        selection = self.item_list.GetSelection()
+        if selection == wx.NOT_FOUND:
+            return wx.DefaultPosition
+        top_item = self.item_list.GetTopItem()
+        item_height = max(self.item_list.GetCharHeight() + 4, 16)
+        return wx.Point(8, max(0, selection - top_item) * item_height + item_height // 2)
+
+    def context_actions_for_item(self, item: Entity | ActivityEntry) -> list[str]:
+        return item.available_actions() if isinstance(item, Entity) else ["View details"]
+
+    def on_item_context_menu(self, event: wx.Event | None) -> None:
         item = self.selected_item()
         if item is None:
             return
-        actions = item.available_actions() if isinstance(item, Entity) else ["View details"]
         menu = wx.Menu()
-        for action in actions:
+        for action in self.context_actions_for_item(item):
             menu_item = menu.Append(wx.ID_ANY, action)
             menu.Bind(
                 wx.EVT_MENU,
@@ -555,7 +610,7 @@ class MainFrame(wx.Frame):
                 ),
                 menu_item,
             )
-        self.item_list.PopupMenu(menu)
+        self.item_list.PopupMenu(menu, self._context_menu_position(event))
         menu.Destroy()
 
     def execute_item_context_action(self, item: Entity | ActivityEntry, action: str) -> None:
