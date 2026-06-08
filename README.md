@@ -85,6 +85,11 @@ open "dist/macos/Accessible Home Assistant.app"
 The packaged app should appear in the Dock, app switcher, menu bar, and system
 dialogs as `Accessible Home Assistant`.
 
+The packaged macOS app declares Local Network access because it connects to a
+Home Assistant instance on your LAN. If ping works but the app reports a
+connection error such as `No route to host`, check System Settings > Privacy &
+Security > Local Network and make sure `Accessible Home Assistant` is enabled.
+
 On Windows, build the local PyInstaller folder from an activated environment:
 
 ```powershell

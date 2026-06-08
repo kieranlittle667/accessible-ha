@@ -8,12 +8,16 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 
 APP_NAME = "Accessible Home Assistant"
 BUNDLE_ID = "com.kieranlittle.accessible-ha"
 MINIMUM_MACOS = "12.0"
+LOCAL_NETWORK_USAGE = (
+    "Accessible Home Assistant connects to your Home Assistant instance on your local network."
+)
 
 
 def main() -> None:
@@ -61,12 +65,18 @@ def main() -> None:
     if not app_path.exists():
         raise SystemExit(f"PyInstaller did not create {app_path}")
 
-    update_info_plist(app_path)
+    update_info_plist(app_path, project_version(repo_root))
     ad_hoc_sign(app_path)
     print(f"Built {app_path}")
 
 
-def update_info_plist(app_path: Path) -> None:
+def project_version(repo_root: Path) -> str:
+    with (repo_root / "pyproject.toml").open("rb") as file:
+        pyproject = tomllib.load(file)
+    return pyproject["project"]["version"]
+
+
+def update_info_plist(app_path: Path, version: str) -> None:
     plist_path = app_path / "Contents" / "Info.plist"
     with plist_path.open("rb") as file:
         plist = plistlib.load(file)
@@ -76,10 +86,11 @@ def update_info_plist(app_path: Path) -> None:
             "CFBundleName": APP_NAME,
             "CFBundleDisplayName": APP_NAME,
             "CFBundleIdentifier": BUNDLE_ID,
-            "CFBundleShortVersionString": "0.1.0",
-            "CFBundleVersion": "0.1.0",
+            "CFBundleShortVersionString": version,
+            "CFBundleVersion": version,
             "LSMinimumSystemVersion": MINIMUM_MACOS,
             "LSApplicationCategoryType": "public.app-category.utilities",
+            "NSLocalNetworkUsageDescription": LOCAL_NETWORK_USAGE,
             "NSHighResolutionCapable": True,
             "NSHumanReadableCopyright": "Copyright (c) 2026 Kieran Little.",
         }
