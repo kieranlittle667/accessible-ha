@@ -10,7 +10,7 @@ import wx
 
 from accessible_ha.accessibility.speech import ScreenReaderOutput
 from accessible_ha.administration import DemoAdministrationController
-from accessible_ha.demo import DemoEntityController
+from accessible_ha.demo import BlankEntityController, DemoEntityController
 from accessible_ha.gui.settings import HotkeyValidationError, parse_global_hotkey
 from accessible_ha.homeassistant.connection import ConnectionSettings, ConnectionValidationError
 from accessible_ha.homeassistant.live_controller import LiveEntityController
@@ -37,7 +37,12 @@ TYPEAHEAD_RESET_SECONDS = 1.0
 
 
 class MainFrame(wx.Frame):
-    def __init__(self, controller: DemoEntityController, config=None, credentials=None) -> None:
+    def __init__(
+        self,
+        controller: BlankEntityController | DemoEntityController | LiveEntityController,
+        config=None,
+        credentials=None,
+    ) -> None:
         super().__init__(None, title="Accessible Home Assistant", size=(900, 640))
         self.controller = controller
         self.administration = DemoAdministrationController()
@@ -73,7 +78,11 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_HOTKEY, self.on_global_hotkey, id=self.global_hotkey_id)
         self.refresh_views()
         self._update_logbook_polling()
-        self.status_bar.SetStatusText("Demo mode. Connect to Home Assistant is not active yet.")
+        if isinstance(self.controller, BlankEntityController):
+            self.instance_label.SetLabel("Instance: Not connected")
+            self.status_bar.SetStatusText("Not connected. Use Connect to Home Assistant to begin.")
+        else:
+            self.status_bar.SetStatusText("Demo mode. Connect to Home Assistant is not active yet.")
         hotkey_status = self._apply_global_hotkey(self.global_hotkey_text)
         if self.global_hotkey_text and not self.global_hotkey_registered:
             self.status_bar.SetStatusText(hotkey_status)
@@ -704,13 +713,13 @@ class MainFrame(wx.Frame):
         self.status_bar.SetStatusText(f"{self.current_view()} refreshed.")
 
     def _update_logbook_polling(self) -> None:
-        if isinstance(self.controller, LiveEntityController) and self.current_view() == "Logbook":
+        if isinstance(self.controller, LiveEntityController):
             self.logbook_timer.Start(LOGBOOK_POLL_INTERVAL_MS)
         else:
             self.logbook_timer.Stop()
 
     def on_logbook_timer(self, _event: wx.TimerEvent) -> None:
-        if not isinstance(self.controller, LiveEntityController) or self.current_view() != "Logbook":
+        if not isinstance(self.controller, LiveEntityController):
             self.logbook_timer.Stop()
             return
         if self.logbook_refresh_in_progress:
@@ -873,6 +882,12 @@ class MainFrame(wx.Frame):
                 LiveAdministrationController(self.controller),
                 self.announce_after_focus,
             )
+        elif isinstance(self.controller, BlankEntityController):
+            message = "Connect to Home Assistant before using Administration."
+            self.status_bar.SetStatusText(message)
+            self.announce_after_focus(message)
+            self.item_list.SetFocus()
+            return
         else:
             dialog = AdministrationDialog(self, self.administration, self.announce_after_focus)
         dialog.ShowModal()

@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from accessible_ha.demo import DemoEntityController
 from accessible_ha.models import (
@@ -66,6 +66,27 @@ class EntityTests(unittest.TestCase):
         entity = Entity("automation.entry", "Entry", "on")
         self.assertEqual(entity.available_actions()[0], "Disable")
 
+    def test_automation_summary_includes_recent_last_triggered(self) -> None:
+        triggered = (datetime.now(timezone.utc) - timedelta(hours=18, minutes=5)).isoformat()
+        entity = Entity(
+            "automation.entry",
+            "Entry",
+            "on",
+            attributes={"last_triggered": triggered},
+        )
+        self.assertEqual(entity.spoken_label(), "Entry, enabled, last triggered 18 hours ago")
+
+    def test_script_summary_uses_date_for_older_last_triggered(self) -> None:
+        triggered_at = datetime.now(timezone.utc) - timedelta(days=3, hours=1)
+        entity = Entity(
+            "script.goodnight",
+            "Goodnight",
+            "off",
+            attributes={"last_triggered": triggered_at.isoformat()},
+        )
+        self.assertIn("last triggered", entity.spoken_label())
+        self.assertNotIn("days ago", entity.spoken_label())
+
     def test_light_offers_brightness_control(self) -> None:
         entity = Entity("light.desk", "Desk light", "on", attributes={"brightness": 128})
         self.assertIn("Set brightness", entity.available_actions())
@@ -95,6 +116,36 @@ class EntityTests(unittest.TestCase):
         controller.perform_action(entity, "Select input", "TV")
         result = controller.perform_action(entity, "Set volume", 65)
         self.assertIn("volume 65 percent, input TV", result)
+
+    def test_media_player_summary_includes_current_track_metadata(self) -> None:
+        entity = Entity(
+            "media_player.spotify",
+            "Spotify Kieran Little",
+            "playing",
+            attributes={
+                "media_title": "Road Trips",
+                "media_artist": "Drake",
+                "media_album_name": "MAID OF HONOUR",
+                "source": "Office",
+                "volume_level": 1.0,
+            },
+        )
+        self.assertEqual(
+            entity.spoken_label(),
+            "Spotify Kieran Little, playing, Road Trips by Drake, from MAID OF HONOUR, volume 100 percent, input Office",
+        )
+
+    def test_media_player_summary_keeps_input_when_no_track_metadata_exists(self) -> None:
+        entity = Entity(
+            "media_player.office_mc",
+            "Office_MC",
+            "playing",
+            attributes={"source": "Sonos", "volume_level": 0.2795031055900621},
+        )
+        self.assertEqual(
+            entity.spoken_label(),
+            "Office_MC, playing, volume 28 percent, input Sonos",
+        )
 
     def test_media_player_exposes_supported_power_and_transport_controls(self) -> None:
         controller = DemoEntityController()

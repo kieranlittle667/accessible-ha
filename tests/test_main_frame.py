@@ -3,7 +3,7 @@ from unittest.mock import Mock, patch
 
 import wx
 
-from accessible_ha.demo import DemoEntityController
+from accessible_ha.demo import BlankEntityController, DemoEntityController
 from accessible_ha.gui.main_frame import GLOBAL_HOTKEY_KEY, MainFrame, SAVED_INSTANCE_URL_KEY
 from accessible_ha.homeassistant.connection import ConnectionSettings
 from accessible_ha.homeassistant.live_controller import LiveEntityController
@@ -38,6 +38,14 @@ class MainFrameTests(unittest.TestCase):
         self.assertEqual(frame.current_view(), "Logbook")
         frame.Destroy()
 
+    def test_blank_startup_has_no_demo_entities(self) -> None:
+        frame = MainFrame(BlankEntityController(), self.config)
+        self.assertEqual(frame.instance_label.GetLabel(), "Instance: Not connected")
+        self.assertEqual(frame.item_list.GetCount(), 0)
+        self.assertEqual(frame.entity_collection.all(), [])
+        self.assertIn("Not connected", frame.status_bar.GetStatusText())
+        frame.Destroy()
+
     def test_views_can_be_reordered_and_restored(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
         frame.views.SetSelection(0)
@@ -57,7 +65,7 @@ class MainFrameTests(unittest.TestCase):
         self.assertIn("Bedroom fan", [item.name for item in restored.entity_collection.favorites()])
         restored.Destroy()
 
-    def test_live_logbook_polling_runs_only_on_logbook(self) -> None:
+    def test_live_logbook_polling_runs_while_connected(self) -> None:
         client = DummyClient()
         controller = LiveEntityController(client)
         controller.refresh()
@@ -66,7 +74,7 @@ class MainFrameTests(unittest.TestCase):
         self.assertTrue(frame.logbook_timer.IsRunning())
         self.assertEqual(frame.logbook_timer.GetInterval(), 10_000)
         frame.go_to_view(frame.view_order.index("All entities"))
-        self.assertFalse(frame.logbook_timer.IsRunning())
+        self.assertTrue(frame.logbook_timer.IsRunning())
         frame.Destroy()
 
     @patch("accessible_ha.gui.main_frame.threading.Thread")
@@ -339,6 +347,14 @@ class MainFrameTests(unittest.TestCase):
         with patch.object(frame, "UnregisterHotKey") as unregister:
             frame.on_close(Mock())
         unregister.assert_called_once_with(frame.global_hotkey_id)
+        frame.Destroy()
+
+    def test_disconnected_administration_does_not_show_demo_content(self) -> None:
+        frame = MainFrame(BlankEntityController(), self.config)
+        with patch("accessible_ha.gui.administration.AdministrationDialog") as dialog:
+            frame.on_administration(None)
+        dialog.assert_not_called()
+        self.assertIn("Connect to Home Assistant", frame.status_bar.GetStatusText())
         frame.Destroy()
 
 
