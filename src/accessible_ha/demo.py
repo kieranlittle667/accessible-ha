@@ -182,3 +182,21 @@ class DemoEntityController:
         elif action == "View details":
             return entity.details_text()
         return f"Action performed. {entity.name} is now {entity.state_summary()}."
+
+
+class BlankEntityController:
+    """Empty controller used before the user connects to Home Assistant."""
+
+    def __init__(self) -> None:
+        self.entities = EntityCollection([])
+
+    def refresh(self) -> EntityCollection:
+        return self.entities
+
+    def activity(self) -> list[ActivityEntry]:
+        return []
+
+    def perform_action(
+        self, entity: Entity, action: str, value: float | str | None = None
+    ) -> str:
+        raise ValueError("Connect to Home Assistant before controlling entities.")

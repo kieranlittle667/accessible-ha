@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from typing import Any, Iterable
 
@@ -205,6 +205,16 @@ class Entity:
                 return summary
         if self.domain == "media_player":
             details: list[str] = []
+            title = self.attributes.get("media_title")
+            artist = self.attributes.get("media_artist")
+            album = self.attributes.get("media_album_name")
+            if title:
+                media = str(title)
+                if artist:
+                    media += f" by {artist}"
+                if album:
+                    media += f", from {album}"
+                details.append(media)
             volume = self.attributes.get("volume_level")
             if isinstance(volume, (int, float)):
                 details.append(f"volume {round(volume * 100)} percent")
@@ -231,7 +241,10 @@ class Entity:
                 details.append(f"humidity {_format_number(float(humidity))} percent")
             return ", ".join([state, *details])
         if self.domain == "automation":
-            return "enabled" if self.state == "on" else "disabled"
+            summary = "enabled" if self.state == "on" else "disabled"
+            return _append_last_triggered(summary, self.attributes.get("last_triggered"))
+        if self.domain == "script":
+            return _append_last_triggered(state, self.attributes.get("last_triggered"))
         if self.domain == "update":
             if self.state != "on":
                 return "up to date"
@@ -451,3 +464,24 @@ def relative_time(value: str, now: datetime | None = None) -> str:
         return f"{hours} hour{'s' if hours != 1 else ''} ago"
     days = hours // 24
     return f"{days} day{'s' if days != 1 else ''} ago"
+
+
+def _append_last_triggered(summary: str, value: object) -> str:
+    if not isinstance(value, str) or not value.strip():
+        return summary
+    return f"{summary}, last triggered {_last_triggered_time(value)}"
+
+
+def _last_triggered_time(value: str, now: datetime | None = None) -> str:
+    try:
+        when = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return value
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    current = now or datetime.now(timezone.utc)
+    age = current.astimezone(timezone.utc) - when.astimezone(timezone.utc)
+    if age < timedelta(days=2):
+        return relative_time(value, current)
+    local = when.astimezone()
+    return f"{local.day} {local:%b %Y %H:%M}"
