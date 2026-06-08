@@ -92,6 +92,22 @@ class MainFrameTests(unittest.TestCase):
         controller.refresh_activity.assert_not_called()
         frame.Destroy()
 
+    def test_logbook_refresh_preserves_selected_activity_when_newer_entries_arrive(self) -> None:
+        older = ActivityEntry("2026-05-26T10:00:00+00:00", "Older", "changed")
+        selected = ActivityEntry("2026-05-26T11:00:00+00:00", "Selected", "changed")
+        newer = ActivityEntry("2026-05-26T12:00:00+00:00", "Newer", "changed")
+        client = DummyClient(logbook_entries=[selected, older])
+        controller = LiveEntityController(client)
+        controller.refresh()
+        frame = MainFrame(controller, self.config)
+        frame.go_to_view(frame.view_order.index("Logbook"))
+        frame.item_list.SetSelection(0)
+        client._logbook_entries = [newer, selected, older]
+        controller.refresh_activity()
+        frame._complete_logbook_refresh(controller, None)
+        self.assertEqual(frame.selected_item(), selected)
+        frame.Destroy()
+
     def test_item_typeahead_accumulates_letters_for_prefix_navigation(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
         frame.item_list.Set(["Alpha", "Met Office", "Thermostat"])
@@ -113,6 +129,46 @@ class MainFrameTests(unittest.TestCase):
         frame._select_by_typeahead(frame.item_list, "m", now=1.3)
         self.assertEqual(frame.item_list.GetStringSelection(), "Map")
         frame.Destroy()
+
+    def test_home_moves_to_top_of_views_and_items(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        frame.views.SetSelection(2)
+        view_home = Mock()
+        view_home.GetKeyCode.return_value = wx.WXK_HOME
+        frame.on_view_key(view_home)
+        self.assertEqual(frame.views.GetSelection(), 0)
+        frame.item_list.Set(["First", "Second", "Third"])
+        frame.item_list.SetSelection(2)
+        item_home = Mock()
+        item_home.GetKeyCode.return_value = wx.WXK_HOME
+        frame.on_item_key(item_home)
+        self.assertEqual(frame.item_list.GetSelection(), 0)
+        frame.Destroy()
+
+    def test_macos_option_up_down_moves_within_list_without_reordering_views(self) -> None:
+        with patch("accessible_ha.gui.main_frame.platform.system", return_value="Darwin"):
+            frame = MainFrame(DemoEntityController(), self.config)
+            original_order = list(frame.view_order)
+            frame.views.SetSelection(2)
+            option_up = Mock()
+            option_up.GetKeyCode.return_value = wx.WXK_UP
+            option_up.AltDown.return_value = True
+            option_up.ControlDown.return_value = False
+            option_up.ShiftDown.return_value = False
+            option_up.MetaDown.return_value = False
+            frame.on_view_key(option_up)
+            self.assertEqual(frame.views.GetSelection(), 0)
+            self.assertEqual(frame.view_order, original_order)
+            option_down = Mock()
+            option_down.GetKeyCode.return_value = wx.WXK_DOWN
+            option_down.AltDown.return_value = True
+            option_down.ControlDown.return_value = False
+            option_down.ShiftDown.return_value = False
+            option_down.MetaDown.return_value = False
+            frame.on_view_key(option_down)
+            self.assertEqual(frame.views.GetSelection(), len(frame.view_order) - 1)
+            self.assertEqual(frame.view_order, original_order)
+            frame.Destroy()
 
     def test_typeahead_prefix_does_not_carry_between_lists(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
@@ -377,14 +433,15 @@ class MemoryConfig:
 
 
 class DummyClient:
-    def __init__(self, states=None) -> None:
+    def __init__(self, states=None, logbook_entries=None) -> None:
         self._states = states or []
+        self._logbook_entries = logbook_entries or []
 
     def states(self):
         return self._states
 
     def logbook(self):
-        return []
+        return list(self._logbook_entries)
 
 
 class DummyCredentialStore:

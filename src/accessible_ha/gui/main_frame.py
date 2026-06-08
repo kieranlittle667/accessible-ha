@@ -328,6 +328,13 @@ class MainFrame(wx.Frame):
             return None
         return self.items[selection]
 
+    def _item_selection_key(self, item: Entity | ActivityEntry | None):
+        if isinstance(item, Entity):
+            return ("entity", item.entity_id)
+        if isinstance(item, ActivityEntry):
+            return ("activity", item.when, item.entity_id, item.name, item.message)
+        return None
+
     def update_action_menu(self) -> None:
         item = self.selected_item()
         primary_label = "No item selected"
@@ -352,7 +359,8 @@ class MainFrame(wx.Frame):
 
     def refresh_views(self) -> None:
         selected = self.selected_item()
-        selected_key = getattr(selected, "entity_id", None)
+        selected_key = self._item_selection_key(selected)
+        previous_selection = self.item_list.GetSelection()
         entities = self.entity_collection
         view = self.current_view()
         if view == "Favourites":
@@ -383,9 +391,9 @@ class MainFrame(wx.Frame):
                     (
                         index
                         for index, item in enumerate(self.items)
-                        if getattr(item, "entity_id", None) == selected_key
+                        if self._item_selection_key(item) == selected_key
                     ),
-                    0,
+                    previous_selection if 0 <= previous_selection < len(self.items) else 0,
                 )
                 self.item_list.SetSelection(selection)
         finally:
@@ -428,10 +436,12 @@ class MainFrame(wx.Frame):
         self.item_list.SetFocus()
 
     def on_view_key(self, event: wx.KeyEvent) -> None:
-        if event.AltDown() and event.GetKeyCode() == wx.WXK_UP:
+        if self._handle_list_position_key(event, self.views):
+            return
+        if not self._is_macos() and event.AltDown() and event.GetKeyCode() == wx.WXK_UP:
             self.move_selected_view(-1)
             return
-        if event.AltDown() and event.GetKeyCode() == wx.WXK_DOWN:
+        if not self._is_macos() and event.AltDown() and event.GetKeyCode() == wx.WXK_DOWN:
             self.move_selected_view(1)
             return
         if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
@@ -455,6 +465,8 @@ class MainFrame(wx.Frame):
             self.status_bar.SetStatusText(f"{item.spoken_label()}. Press Enter for details.")
 
     def on_item_key(self, event: wx.KeyEvent) -> None:
+        if self._handle_list_position_key(event, self.item_list):
+            return
         if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
             if event.ShiftDown():
                 self.on_secondary_action(None)
@@ -474,6 +486,39 @@ class MainFrame(wx.Frame):
         if self._handle_typeahead_key(event, self.item_list):
             return
         event.Skip()
+
+    def _handle_list_position_key(self, event: wx.KeyEvent, target: wx.ListBox) -> bool:
+        key = event.GetKeyCode()
+        if key == wx.WXK_HOME or (
+            self._is_macos()
+            and key == wx.WXK_UP
+            and event.AltDown()
+            and not event.ControlDown()
+            and not event.ShiftDown()
+            and not event.MetaDown()
+        ):
+            return self._select_list_position(target, 0)
+        if key == wx.WXK_END or (
+            self._is_macos()
+            and key == wx.WXK_DOWN
+            and event.AltDown()
+            and not event.ControlDown()
+            and not event.ShiftDown()
+            and not event.MetaDown()
+        ):
+            return self._select_list_position(target, target.GetCount() - 1)
+        return False
+
+    def _select_list_position(self, target: wx.ListBox, index: int) -> bool:
+        if target.GetCount() == 0:
+            return True
+        target.SetSelection(max(0, min(index, target.GetCount() - 1)))
+        if target is self.views:
+            self.refresh_views()
+            self._update_logbook_polling()
+        else:
+            self.on_selection(None)
+        return True
 
     def _is_macos_option_m(self, event: wx.KeyEvent) -> bool:
         if not self._is_macos() or not event.AltDown() or event.ShiftDown():
