@@ -148,6 +148,8 @@ class MainFrameTests(unittest.TestCase):
     def test_macos_option_up_down_moves_within_list_without_reordering_views(self) -> None:
         with patch("accessible_ha.gui.main_frame.platform.system", return_value="Darwin"):
             frame = MainFrame(DemoEntityController(), self.config)
+            self.assertNotIn("Alt+Up", frame.move_up_menu_item.GetItemLabel())
+            self.assertNotIn("Alt+Down", frame.move_down_menu_item.GetItemLabel())
             original_order = list(frame.view_order)
             frame.views.SetSelection(2)
             option_up = Mock()
@@ -168,6 +170,13 @@ class MainFrameTests(unittest.TestCase):
             frame.on_view_key(option_down)
             self.assertEqual(frame.views.GetSelection(), len(frame.view_order) - 1)
             self.assertEqual(frame.view_order, original_order)
+            frame.Destroy()
+
+    def test_non_macos_keeps_view_reorder_accelerators(self) -> None:
+        with patch("accessible_ha.gui.main_frame.platform.system", return_value="Windows"):
+            frame = MainFrame(DemoEntityController(), self.config)
+            self.assertIn("Alt+Up", frame.move_up_menu_item.GetItemLabel())
+            self.assertIn("Alt+Down", frame.move_down_menu_item.GetItemLabel())
             frame.Destroy()
 
     def test_typeahead_prefix_does_not_carry_between_lists(self) -> None:

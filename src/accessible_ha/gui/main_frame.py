@@ -138,10 +138,23 @@ class MainFrame(wx.Frame):
             self.Bind(wx.EVT_MENU, lambda _event, view=index: self.go_to_view(view), item)
             self.view_menu_items.append(item)
         navigation.AppendSeparator()
-        move_up = navigation.Append(-1, "Move selected view up\tAlt+Up")
-        move_down = navigation.Append(-1, "Move selected view down\tAlt+Down")
-        self.Bind(wx.EVT_MENU, lambda _event: self.move_selected_view(-1), move_up)
-        self.Bind(wx.EVT_MENU, lambda _event: self.move_selected_view(1), move_down)
+        move_up_label = "Move selected view up"
+        move_down_label = "Move selected view down"
+        if not self._is_macos():
+            move_up_label += "\tAlt+Up"
+            move_down_label += "\tAlt+Down"
+        self.move_up_menu_item = navigation.Append(-1, move_up_label)
+        self.move_down_menu_item = navigation.Append(-1, move_down_label)
+        self.Bind(
+            wx.EVT_MENU,
+            lambda _event: self.move_selected_view(-1),
+            self.move_up_menu_item,
+        )
+        self.Bind(
+            wx.EVT_MENU,
+            lambda _event: self.move_selected_view(1),
+            self.move_down_menu_item,
+        )
         navigation.AppendSeparator()
         find = navigation.Append(-1, "Find entities...\tCtrl+F")
         self.Bind(wx.EVT_MENU, self.on_find, find)
