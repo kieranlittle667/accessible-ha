@@ -39,4 +39,5 @@ def test_update_info_plist_sets_app_identity_and_local_network_usage(tmp_path):
     assert plist["CFBundleIdentifier"] == "com.kieranlittle.accessible-ha"
     assert plist["CFBundleShortVersionString"] == "1.2.3"
     assert plist["CFBundleVersion"] == "1.2.3"
+    assert "_home-assistant._tcp" in plist["NSBonjourServices"]
     assert "Home Assistant" in plist["NSLocalNetworkUsageDescription"]

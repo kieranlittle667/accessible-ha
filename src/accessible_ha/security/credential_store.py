@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import platform
+from ctypes import c_int32, c_void_p
+
 
 class CredentialStoreUnavailable(RuntimeError):
     pass
@@ -27,10 +30,54 @@ class CredentialStore:
             ) from error
         return keyring
 
+    def _set_password(self, service: str, account: str, password: str) -> None:
+        if platform.system() == "Darwin" and self._macos_update_or_set_password(
+            service, account, password
+        ):
+            return
+        self._keyring().set_password(service, account, password)
+
+    def _macos_update_or_set_password(
+        self, service: str, account: str, password: str
+    ) -> bool:
+        try:
+            from keyring.backends.macOS import api
+            from keyring.errors import KeyringError, KeyringLocked, PasswordSetError
+        except Exception:
+            return False
+
+        try:
+            self._macos_update_generic_password(api, service, account, password)
+        except api.NotFound:
+            self._keyring().set_password(service, account, password)
+        except api.KeychainDenied as error:
+            raise KeyringLocked(f"Can't store password on keychain: {error}") from error
+        except api.Error as error:
+            raise PasswordSetError(f"Can't store password on keychain: {error}") from error
+        except Exception as error:
+            raise KeyringError(f"Can't store password on keychain: {error}") from error
+        return True
+
+    def _macos_update_generic_password(
+        self, api, service: str, account: str, password: str
+    ) -> None:
+        SecItemUpdate = api._sec.SecItemUpdate
+        SecItemUpdate.restype = c_int32
+        SecItemUpdate.argtypes = (c_void_p, c_void_p)
+
+        query = api.create_query(
+            kSecClass=api.k_("kSecClassGenericPassword"),
+            kSecAttrService=service,
+            kSecAttrAccount=account,
+        )
+        attributes = api.create_query(kSecValueData=password)
+        status = SecItemUpdate(query, attributes)
+        api.Error.raise_for_status(status)
+
     def save_refresh_token(self, instance_url: str, refresh_token: str) -> None:
         if not refresh_token:
             raise ValueError("A blank refresh token cannot be stored.")
-        self._keyring().set_password(self.SERVICE_NAME, instance_url, refresh_token)
+        self._set_password(self.SERVICE_NAME, instance_url, refresh_token)
 
     def load_refresh_token(self, instance_url: str) -> str | None:
         return self._keyring().get_password(self.SERVICE_NAME, instance_url)
@@ -42,7 +89,7 @@ class CredentialStore:
         """Save a manually supplied HA API token in the OS vault, not a file."""
         if not token:
             raise ValueError("A blank API token cannot be stored.")
-        self._keyring().set_password(
+        self._set_password(
             self.SERVICE_NAME,
             f"{self.API_TOKEN_PREFIX}{instance_url}",
             token,

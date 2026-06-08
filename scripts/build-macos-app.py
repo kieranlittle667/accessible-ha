@@ -18,6 +18,7 @@ MINIMUM_MACOS = "12.0"
 LOCAL_NETWORK_USAGE = (
     "Accessible Home Assistant connects to your Home Assistant instance on your local network."
 )
+BONJOUR_SERVICES = ("_home-assistant._tcp", "_http._tcp", "_https._tcp")
 
 
 def main() -> None:
@@ -90,6 +91,7 @@ def update_info_plist(app_path: Path, version: str) -> None:
             "CFBundleVersion": version,
             "LSMinimumSystemVersion": MINIMUM_MACOS,
             "LSApplicationCategoryType": "public.app-category.utilities",
+            "NSBonjourServices": list(BONJOUR_SERVICES),
             "NSLocalNetworkUsageDescription": LOCAL_NETWORK_USAGE,
             "NSHighResolutionCapable": True,
             "NSHumanReadableCopyright": "Copyright (c) 2026 Kieran Little.",
