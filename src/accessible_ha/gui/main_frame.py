@@ -122,11 +122,12 @@ class MainFrame(wx.Frame):
         bar = wx.MenuBar()
         application = wx.Menu()
         connect = application.Append(-1, "Connect to Home Assistant...\tCtrl+Shift+C")
-        refresh = application.Append(-1, "Refresh\tF5")
+        refresh_shortcut = "Cmd+R" if self._is_macos() else "F5"
+        self.refresh_menu_item = application.Append(-1, f"Refresh\t{refresh_shortcut}")
         application.AppendSeparator()
         exit_item = application.Append(wx.ID_EXIT, "Exit\tAlt+X")
         self.Bind(wx.EVT_MENU, self.on_connect, connect)
-        self.Bind(wx.EVT_MENU, self.on_refresh, refresh)
+        self.Bind(wx.EVT_MENU, self.on_refresh, self.refresh_menu_item)
         self.Bind(wx.EVT_MENU, lambda _event: self.Close(), exit_item)
         bar.Append(application, "&Application")
 

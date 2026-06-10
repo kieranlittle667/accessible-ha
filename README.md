@@ -141,7 +141,7 @@ local address after displaying a warning.
 - `Ctrl+Shift+A`: open the Administration Centre.
 - `Ctrl+Shift+D`: open Developer Tools.
 - `Ctrl+,`: open Settings.
-- `F5`: refresh.
+- `Cmd+R` on macOS or `F5` on Windows: refresh.
 - `Ctrl+1` to `Ctrl+9`: move to a saved view position.
 
 ## Influences And Components

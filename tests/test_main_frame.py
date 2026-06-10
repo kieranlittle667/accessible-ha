@@ -179,6 +179,20 @@ class MainFrameTests(unittest.TestCase):
             self.assertIn("Alt+Down", frame.move_down_menu_item.GetItemLabel())
             frame.Destroy()
 
+    def test_macos_refresh_uses_command_r_accelerator(self) -> None:
+        with patch("accessible_ha.gui.main_frame.platform.system", return_value="Darwin"):
+            frame = MainFrame(DemoEntityController(), self.config)
+            self.assertIn("Cmd+R", frame.refresh_menu_item.GetItemLabel())
+            self.assertNotIn("F5", frame.refresh_menu_item.GetItemLabel())
+            frame.Destroy()
+
+    def test_non_macos_refresh_keeps_f5_accelerator(self) -> None:
+        with patch("accessible_ha.gui.main_frame.platform.system", return_value="Windows"):
+            frame = MainFrame(DemoEntityController(), self.config)
+            self.assertIn("F5", frame.refresh_menu_item.GetItemLabel())
+            self.assertNotIn("Cmd+R", frame.refresh_menu_item.GetItemLabel())
+            frame.Destroy()
+
     def test_typeahead_prefix_does_not_carry_between_lists(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
         frame.views.Set(["Media players"])
