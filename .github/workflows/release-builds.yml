@@ -29,7 +29,32 @@ jobs:
       - name: Run tests
         run: python -m pytest -q --tb=short
 
+      - name: Import macOS code-signing identity
+        env:
+          MACOS_SIGNING_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_SIGNING_CERTIFICATE_P12_BASE64 }}
+          MACOS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$MACOS_SIGNING_CERTIFICATE_P12_BASE64" ] || [ -z "$MACOS_SIGNING_CERTIFICATE_PASSWORD" ]; then
+            echo "The macOS signing certificate secrets are required for a release build." >&2
+            exit 1
+          fi
+
+          certificate_path="$RUNNER_TEMP/accessible-ha-signing.p12"
+          keychain_path="$RUNNER_TEMP/accessible-ha-signing.keychain-db"
+          keychain_password="$(uuidgen)"
+
+          printf '%s' "$MACOS_SIGNING_CERTIFICATE_P12_BASE64" | base64 --decode > "$certificate_path"
+          security create-keychain -p "$keychain_password" "$keychain_path"
+          security set-keychain-settings -lut 21600 "$keychain_path"
+          security unlock-keychain -p "$keychain_password" "$keychain_path"
+          security import "$certificate_path" -k "$keychain_path" -P "$MACOS_SIGNING_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security list-keychain -d user -s "$keychain_path" login.keychain-db
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain_path"
+          security find-identity -v -p codesigning "$keychain_path"
+
       - name: Build app
+        env:
+          MACOS_CODESIGN_IDENTITY: Accessible HA Local Code Signing
         run: python scripts/build-macos-app.py
 
       - name: Package app

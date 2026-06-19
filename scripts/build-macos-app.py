@@ -14,6 +14,7 @@ from pathlib import Path
 
 APP_NAME = "Accessible Home Assistant"
 BUNDLE_ID = "com.kieranlittle.accessible-ha"
+DEFAULT_CODESIGN_IDENTITY = "Accessible HA Local Code Signing"
 MINIMUM_MACOS = "12.0"
 LOCAL_NETWORK_USAGE = (
     "Accessible Home Assistant connects to your Home Assistant instance on your local network."
@@ -67,7 +68,7 @@ def main() -> None:
         raise SystemExit(f"PyInstaller did not create {app_path}")
 
     update_info_plist(app_path, project_version(repo_root))
-    ad_hoc_sign(app_path)
+    sign_app(app_path)
     print(f"Built {app_path}")
 
 
@@ -102,8 +103,8 @@ def update_info_plist(app_path: Path, version: str) -> None:
         plistlib.dump(plist, file)
 
 
-def ad_hoc_sign(app_path: Path) -> None:
-    identity = os.environ.get("MACOS_CODESIGN_IDENTITY", "-")
+def sign_app(app_path: Path) -> None:
+    identity = os.environ.get("MACOS_CODESIGN_IDENTITY", DEFAULT_CODESIGN_IDENTITY)
     env = os.environ.copy()
     subprocess.run(["xattr", "-cr", str(app_path)], check=False, env=env)
     subprocess.run(
