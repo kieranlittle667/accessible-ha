@@ -16,6 +16,9 @@ out/
 .env.*
 *.token
 *.tokens
+*.p12
+*.pem
+*.key
 credentials.json
 auth.json
 secrets.json
