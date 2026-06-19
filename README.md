@@ -99,10 +99,12 @@ python scripts/build-windows-app.py
 The Windows build includes the Tolk and NVDA Controller Client DLLs from
 `resources/`.
 
-The macOS build is ad-hoc signed by default for local testing. For release
-builds, set `MACOS_CODESIGN_IDENTITY` to an Apple signing identity before
-running `scripts/build-macos-app.py`; notarization and DMG packaging are a
-separate release step.
+The macOS build signs with `Accessible HA Local Code Signing` by default, so
+macOS continues to recognise local rebuilds as the same app. To use a different
+identity, set `MACOS_CODESIGN_IDENTITY` before running
+`scripts/build-macos-app.py`; notarization and DMG packaging are a separate
+release step. Set it explicitly to `-` only when an ad-hoc-signed build is
+intentional.
 
 For a free local signing identity, create a self-signed certificate in Keychain
 Access:
@@ -113,7 +115,7 @@ Access:
 4. Create it in the login keychain, then set the certificate to Always Trust for
    Code Signing.
 
-Then build with:
+Then build with (this is also the default):
 
 ```bash
 MACOS_CODESIGN_IDENTITY="Accessible HA Local Code Signing" python scripts/build-macos-app.py
@@ -121,6 +123,28 @@ MACOS_CODESIGN_IDENTITY="Accessible HA Local Code Signing" python scripts/build-
 
 This does not require an Apple Developer account. It is intended for stable
 local testing on your Mac, not notarized public distribution.
+
+### Signing macOS release builds in GitHub Actions
+
+The macOS release workflow signs builds with the same identity when these
+repository Actions secrets are configured:
+
+- `MACOS_SIGNING_CERTIFICATE_P12_BASE64`: the Base64-encoded `.p12` export of
+  the `Accessible HA Local Code Signing` identity, including its private key.
+- `MACOS_SIGNING_CERTIFICATE_PASSWORD`: the password chosen when exporting that
+  `.p12` file.
+
+Export the identity from Keychain Access as a `.p12`, encode it without line
+wraps, then add the result as the first secret:
+
+```bash
+base64 < "Accessible HA Local Code Signing.p12" | tr -d '\n'
+```
+
+The workflow imports the identity into an ephemeral runner keychain, signs the
+app as `Accessible HA Local Code Signing`, and discards the keychain with the
+runner. Keep the `.p12` and its password private; anyone with both can sign a
+bundle as this app.
 
 GitHub Actions runs the test suite on macOS and Windows for pull requests.
 Tagged releases and manual runs build both platform artifacts.

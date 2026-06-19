@@ -21,6 +21,12 @@ def test_project_version_reads_pyproject():
     assert module.project_version(Path(__file__).resolve().parents[1]) == "0.1.2"
 
 
+def test_local_build_uses_the_stable_code_signing_identity_by_default():
+    module = load_build_script()
+
+    assert module.DEFAULT_CODESIGN_IDENTITY == "Accessible HA Local Code Signing"
+
+
 def test_update_info_plist_sets_app_identity_and_local_network_usage(tmp_path):
     module = load_build_script()
     app_path = tmp_path / "Accessible Home Assistant.app"
