@@ -64,7 +64,7 @@ jobs:
         run: ditto -c -k --keepParent "dist/macos/Accessible Home Assistant.app" "dist/Accessible Home Assistant-macOS.zip"
 
       - name: Upload app artifact
-        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v4
         with:
           name: Accessible Home Assistant-macOS
           path: dist/Accessible Home Assistant-macOS.zip
@@ -99,7 +99,7 @@ jobs:
         run: Compress-Archive -Path "dist/windows/Accessible Home Assistant" -DestinationPath "dist/Accessible Home Assistant-Windows.zip"
 
       - name: Upload app artifact
-        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v4
         with:
           name: Accessible Home Assistant-Windows
           path: dist/Accessible Home Assistant-Windows.zip
