@@ -71,10 +71,10 @@ class MainFrameTests(unittest.TestCase):
         controller.refresh()
         frame = MainFrame(controller, self.config)
         frame.go_to_view(frame.view_order.index("Logbook"))
-        self.assertTrue(frame.logbook_timer.IsRunning())
-        self.assertEqual(frame.logbook_timer.GetInterval(), 10_000)
+        self.assertTrue(frame.auto_refresh_timer.IsRunning())
+        self.assertEqual(frame.auto_refresh_timer.GetInterval(), 10_000)
         frame.go_to_view(frame.view_order.index("All entities"))
-        self.assertTrue(frame.logbook_timer.IsRunning())
+        self.assertTrue(frame.auto_refresh_timer.IsRunning())
         frame.Destroy()
 
     @patch("accessible_ha.gui.main_frame.threading.Thread")
@@ -86,10 +86,25 @@ class MainFrameTests(unittest.TestCase):
         controller.refresh()
         frame = MainFrame(controller, self.config)
         controller.refresh_activity = Mock()
-        frame.on_logbook_timer(None)
+        frame.on_auto_refresh_timer(None)
         thread.assert_called_once()
         thread.return_value.start.assert_called_once_with()
         controller.refresh_activity.assert_not_called()
+        frame.Destroy()
+
+    @patch("accessible_ha.gui.main_frame.threading.Thread")
+    def test_auto_refresh_queues_the_current_entity_view_in_the_background(self, thread) -> None:
+        client = DummyClient()
+        controller = LiveEntityController(client)
+        controller.refresh()
+        frame = MainFrame(controller, self.config)
+        frame.go_to_view(frame.view_order.index("All entities"))
+        controller.refresh = Mock()
+
+        frame.on_auto_refresh_timer(None)
+
+        self.assertEqual(thread.call_args.kwargs["args"], (controller, "All entities"))
+        controller.refresh.assert_not_called()
         frame.Destroy()
 
     def test_logbook_refresh_preserves_selected_activity_when_newer_entries_arrive(self) -> None:
@@ -104,7 +119,7 @@ class MainFrameTests(unittest.TestCase):
         frame.item_list.SetSelection(0)
         client._logbook_entries = [newer, selected, older]
         controller.refresh_activity()
-        frame._complete_logbook_refresh(controller, None)
+        frame._complete_auto_refresh(controller, None)
         self.assertEqual(frame.selected_item(), selected)
         frame.Destroy()
 

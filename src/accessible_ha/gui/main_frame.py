@@ -32,7 +32,7 @@ FAVOURITE_ENTITIES_KEY = "favourite_entities"
 SAVED_INSTANCE_URL_KEY = "saved_instance_url"
 SAVED_ALLOW_INSECURE_LOCAL_KEY = "saved_allow_insecure_local"
 GLOBAL_HOTKEY_KEY = "global_hotkey"
-LOGBOOK_POLL_INTERVAL_MS = 10_000
+AUTO_REFRESH_INTERVAL_MS = 10_000
 TYPEAHEAD_RESET_SECONDS = 1.0
 
 
@@ -71,13 +71,13 @@ class MainFrame(wx.Frame):
         self._bind_events()
         self._install_macos_context_menu()
         self.Bind(wx.EVT_CLOSE, self.on_close)
-        self.logbook_timer = wx.Timer(self)
-        self.logbook_refresh_in_progress = False
+        self.auto_refresh_timer = wx.Timer(self)
+        self.auto_refresh_in_progress = False
         self.closing = False
-        self.Bind(wx.EVT_TIMER, self.on_logbook_timer, self.logbook_timer)
+        self.Bind(wx.EVT_TIMER, self.on_auto_refresh_timer, self.auto_refresh_timer)
         self.Bind(wx.EVT_HOTKEY, self.on_global_hotkey, id=self.global_hotkey_id)
         self.refresh_views()
-        self._update_logbook_polling()
+        self._update_auto_refresh()
         if isinstance(self.controller, BlankEntityController):
             self.instance_label.SetLabel("Instance: Not connected")
             self.status_bar.SetStatusText("Not connected. Use Connect to Home Assistant to begin.")
@@ -417,7 +417,7 @@ class MainFrame(wx.Frame):
     def go_to_view(self, index: int) -> None:
         self.views.SetSelection(index)
         self.refresh_views()
-        self._update_logbook_polling()
+        self._update_auto_refresh()
         self.item_list.SetFocus()
 
     def move_selected_view(self, direction: int) -> None:
@@ -443,7 +443,7 @@ class MainFrame(wx.Frame):
 
     def on_view_changed(self, _event: wx.CommandEvent) -> None:
         self.refresh_views()
-        self._update_logbook_polling()
+        self._update_auto_refresh()
 
     def on_open_view(self, _event: wx.CommandEvent) -> None:
         self.refresh_views()
@@ -529,7 +529,7 @@ class MainFrame(wx.Frame):
         target.SetSelection(max(0, min(index, target.GetCount() - 1)))
         if target is self.views:
             self.refresh_views()
-            self._update_logbook_polling()
+            self._update_auto_refresh()
         else:
             self.on_selection(None)
         return True
@@ -609,7 +609,7 @@ class MainFrame(wx.Frame):
         target.SetSelection(index)
         if target is self.views:
             self.refresh_views()
-            self._update_logbook_polling()
+            self._update_auto_refresh()
         else:
             self.on_selection(None)
         return True
@@ -771,45 +771,56 @@ class MainFrame(wx.Frame):
         self.refresh_views()
         self.status_bar.SetStatusText(f"{self.current_view()} refreshed.")
 
-    def _update_logbook_polling(self) -> None:
+    def _update_auto_refresh(self) -> None:
         if isinstance(self.controller, LiveEntityController):
-            self.logbook_timer.Start(LOGBOOK_POLL_INTERVAL_MS)
+            self.auto_refresh_timer.Start(AUTO_REFRESH_INTERVAL_MS)
         else:
-            self.logbook_timer.Stop()
+            self.auto_refresh_timer.Stop()
 
-    def on_logbook_timer(self, _event: wx.TimerEvent) -> None:
+    def on_auto_refresh_timer(self, _event: wx.TimerEvent) -> None:
         if not isinstance(self.controller, LiveEntityController):
-            self.logbook_timer.Stop()
+            self.auto_refresh_timer.Stop()
             return
-        if self.logbook_refresh_in_progress:
+        if self.auto_refresh_in_progress:
             return
-        self.logbook_refresh_in_progress = True
+        self.auto_refresh_in_progress = True
         controller = self.controller
+        view = self.current_view()
         threading.Thread(
-            target=self._refresh_logbook_in_background,
-            args=(controller,),
+            target=self._refresh_current_view_in_background,
+            args=(controller, view),
             daemon=True,
         ).start()
 
-    def _refresh_logbook_in_background(self, controller: LiveEntityController) -> None:
+    def _refresh_current_view_in_background(self, controller: LiveEntityController, view: str) -> None:
         try:
-            controller.refresh_activity()
+            if view == "Logbook":
+                controller.refresh_activity()
+            else:
+                controller.refresh()
         except HomeAssistantRequestError as error:
-            wx.CallAfter(self._complete_logbook_refresh, controller, str(error))
+            wx.CallAfter(self._complete_auto_refresh, controller, str(error), view)
             return
-        wx.CallAfter(self._complete_logbook_refresh, controller, None)
+        wx.CallAfter(self._complete_auto_refresh, controller, None, view)
 
-    def _complete_logbook_refresh(
-        self, controller: LiveEntityController, error_message: str | None
+    def _complete_auto_refresh(
+        self, controller: LiveEntityController, error_message: str | None, refreshed_view: str = "Logbook"
     ) -> None:
-        self.logbook_refresh_in_progress = False
+        self.auto_refresh_in_progress = False
         if self.closing or controller is not self.controller:
             return
         if error_message:
             self.status_bar.SetStatusText(error_message)
             return
-        if self.current_view() == "Logbook":
+        if self.current_view() != refreshed_view:
+            return
+        if refreshed_view == "Logbook":
             self.refresh_views()
+            return
+        self.entity_collection = controller.cached_entities()
+        self._apply_favourites()
+        self.rebuild_view_list(refreshed_view)
+        self.refresh_views()
 
     def on_find(self, _event: wx.CommandEvent) -> None:
         dialog = wx.TextEntryDialog(self, "Search entity name, area, domain, or state:", "Find entities")
@@ -879,7 +890,7 @@ class MainFrame(wx.Frame):
         self.instance_label.SetLabel(f"Instance: {settings.base_url}")
         self.rebuild_view_list(self.current_view())
         self.refresh_views()
-        self._update_logbook_polling()
+        self._update_auto_refresh()
         message = f"Connected to Home Assistant. Loaded {len(collection.all())} entities."
         self._set_connection_status(message, announce)
 
@@ -980,7 +991,7 @@ class MainFrame(wx.Frame):
 
     def on_close(self, event: wx.CloseEvent) -> None:
         self.closing = True
-        self.logbook_timer.Stop()
+        self.auto_refresh_timer.Stop()
         if self.global_hotkey_registered:
             self.UnregisterHotKey(self.global_hotkey_id)
             self.global_hotkey_registered = False
