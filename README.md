@@ -13,24 +13,37 @@ Assistant web interface.
 
 ## What it does today
 
-- Connects to a Home Assistant instance and starts with a newest-first
-  Logbook/activity view.
+- Starts disconnected by default, with an optional `--demo` mode for sample
+  data.
+- Connects to a Home Assistant instance using its REST API and starts with a
+  newest-first Logbook/activity view.
+- Uses a two-list native interface: Views on the left and Items on the right.
 - Organises entities into favourites, areas, all entities, and alphabetical
-  domain views.
+  domain views. Domain views can be hidden, and the view order can be changed
+  and saved.
 - Lets you run the primary action with `Enter` or `Space`; use `Shift+Enter`
-  for an adjustable control (for example brightness or volume), or open the
-  context menu for every available action.
-- Supports common entity types including lights, locks, climate controls,
-  media players, fans, covers, buttons, selects, number inputs, updates,
-  scripts, automations and scenes.
-- Refreshes the active live view in the background, so data can stay current
-  without locking up the interface.
+  for the first adjustable control, or open the context menu for every
+  available action.
+- Supports common entity types including lights, switches, locks, climate
+  controls, media players, fans, covers, buttons, selects, number inputs,
+  updates, scripts, automations and scenes.
+- Provides adjustable dialogs for supported values such as brightness, climate
+  target temperature, media-player volume/input, fan speed, cover position,
+  number values and select options.
+- Supports type-ahead navigation in the views and items lists, plus a Find
+  command for searching entity name, area, domain or state.
+- Keeps live Home Assistant data current with conservative background polling
+  while connected. The active live view is refreshed off the UI thread so the
+  interface remains responsive.
+- Includes a manual Refresh command for forcing the current data to reload.
 - Includes an Administration Centre for dashboards, automations and scripts;
   a Developer Tools window for actions, targets, fields, states and events;
   and accessible notifications for completed actions.
 - Keeps the Home Assistant address in its settings and saves the access token
   in Windows Credential Manager or macOS Keychain -- not in this repository or a
   plain-text settings file.
+- Can register an optional global hotkey to bring the app window back to the
+  front.
 
 ## What is still rough or missing
 
@@ -80,6 +93,13 @@ On first connection, enter the instance address and token in the connection
 dialog. Later connections can reuse the token stored in your operating
 system's credential store.
 
+To try the interface without connecting to Home Assistant, start the app in
+demo mode:
+
+```bash
+python -m accessible_ha --demo
+```
+
 ### Keyboard basics
 
 | Action | Shortcut |
@@ -88,10 +108,14 @@ system's credential store.
 | Administration Centre | `Ctrl+Shift+A` |
 | Developer Tools | `Ctrl+Shift+D` |
 | Settings | `Ctrl+,` |
-| Refresh | `F5` on Windows; `Cmd+R` on macOS |
+| Find entities | `Ctrl+F` |
+| Manual refresh | `F5` on Windows; `Cmd+R` on macOS |
 | Go to a saved view position | `Ctrl+1` through `Ctrl+9` |
+| Move selected view | `Alt+Up` / `Alt+Down` on Windows |
+| Jump to top or bottom of a list | `Home` / `End` on Windows; `Option+Up` / `Option+Down` on macOS |
 | Entity actions | `Enter`/`Space`; `Shift+Enter` for an adjustable control |
 | Context menu | `Shift+F10` or Applications key on Windows; right-click, Control-click, `VO+Shift+M`, or `Option+M` on macOS |
+| Type-ahead navigation | Type letters while focus is in the Views or Items list |
 
 ## Run from source
 
@@ -119,6 +143,12 @@ python -m accessible_ha
 
 If `python3.12` is unavailable, install it first with `brew install
 python@3.12`.
+
+After installation, the console script is also available as:
+
+```bash
+accessible-ha
+```
 
 ## Test and build
 
