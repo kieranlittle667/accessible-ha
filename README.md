@@ -1,181 +1,172 @@
 # Accessible Home Assistant
 
-Accessible Home Assistant is a native desktop app for controlling and managing
-Home Assistant with a screen reader. It is built with Python and wxPython for
-Windows and macOS, with native keyboard-friendly controls instead of a browser
+**Accessible Home Assistant** is a native desktop client for
+[Home Assistant](https://www.home-assistant.io/) built around screen-reader
+and keyboard use from the start. It is for people who would rather work with
+ordinary native lists, menus, buttons and dialogs than navigate a web
 dashboard.
 
-This project is being co-authored with AI, guided by hands-on screen-reader
-testing and feedback from its user.
+It is an independent project and is not affiliated with or endorsed by Home
+Assistant. It is currently an early, actively developed app: useful for daily
+experimentation, but not yet a replacement for every part of the Home
+Assistant web interface.
 
-## What It Does
+## What it does today
 
-- Starts on a newest-first activity feed, with ordinary list navigation.
-- Shows favourites, areas, all entities, and an alphabetical view for every
-  entity type in your Home Assistant instance.
-- Lets you operate entities from the keyboard: `Enter` or `Space` uses the
-  main action, `Shift+Enter` opens an adjustable control such as volume or
-  brightness, and the item context menu opens all available actions. On macOS,
-  use right-click, Control-click, VoiceOver `VO+Shift+M`, or `Option+M`; on
-  Windows, `Shift+F10` and the Applications key are also supported.
-- Supports useful controls including lights, locks, climate controls, media
-  players, fans, covers, buttons, selects, number inputs, updates, scripts,
-  automations and scenes.
-- Provides an Administration Centre for dashboards, automations and scripts,
-  plus system information and logs.
-- Provides Developer Tools with an action picker, target picker, action
-  fields, a filterable states view, and event firing.
-- Announces completed actions without interrupting you with a message dialog.
-- Remembers the Home Assistant address and stores the token in Windows
-  Credential Manager or macOS Keychain, not in this repository.
+- Connects to a Home Assistant instance and starts with a newest-first
+  Logbook/activity view.
+- Organises entities into favourites, areas, all entities, and alphabetical
+  domain views.
+- Lets you run the primary action with `Enter` or `Space`; use `Shift+Enter`
+  for an adjustable control (for example brightness or volume), or open the
+  context menu for every available action.
+- Supports common entity types including lights, locks, climate controls,
+  media players, fans, covers, buttons, selects, number inputs, updates,
+  scripts, automations and scenes.
+- Refreshes the active live view in the background, so data can stay current
+  without locking up the interface.
+- Includes an Administration Centre for dashboards, automations and scripts;
+  a Developer Tools window for actions, targets, fields, states and events;
+  and accessible notifications for completed actions.
+- Keeps the Home Assistant address in its settings and saves the access token
+  in Windows Credential Manager or macOS Keychain -- not in this repository or a
+  plain-text settings file.
 
-## Not Yet Complete
+## What is still rough or missing
 
-- Integrations and add-ons are not manageable from the Administration Centre
-  yet. Their setup and update flows need dedicated screens and differ between
-  Home Assistant installations.
-- Dashboard, automation and script editing currently exposes their
-  configuration text rather than a guided form editor.
-- Login currently uses a Home Assistant long-lived access token; browser-based
-  login is planned for a distributed release.
-- Windows with NVDA is the main testing path so far; VoiceOver testing on macOS
-  is still to be completed.
+This is the important bit, not small print:
 
-## Run From Source
+- Sign-in currently requires a Home Assistant **long-lived access token**.
+  Browser-based OAuth sign-in is planned, but is not ready yet.
+- The Administration Centre does not yet manage integrations or add-ons.
+- Dashboard, automation and script editing is configuration-text based; it is
+  not yet a friendly form editor.
+- Windows with NVDA is the best-tested combination. macOS support is present,
+  but VoiceOver testing needs more real-world coverage.
+- Home Assistant setups vary enormously. Some entities or custom integration
+  features may not expose a useful action in the app yet.
+- The background refresh work is deliberately conservative: it updates the
+  view you are looking at and avoids doing network work on the UI thread. It
+  still needs broader testing against real, busy Home Assistant instances.
 
-Install Python 3.12 or later. From the project folder:
+If you find a problem, please include the OS, screen reader, Home Assistant
+version, entity/integration involved, and the exact steps that led to it. That
+kind of report is gold.
+
+## Direction of travel
+
+The aim is a calm, capable desktop companion for Home Assistant -- one that
+makes everyday control, inspection and administration genuinely pleasant with
+a screen reader. Planned areas include:
+
+- browser-based sign-in and a smoother first-run connection flow;
+- more complete Administration Centre coverage, particularly integrations and
+  add-ons;
+- guided editors for common dashboards, automations and scripts;
+- wider testing with NVDA, JAWS, Narrator and VoiceOver; and
+- polished, repeatable signed release builds for Windows and macOS.
+
+These are intentions, not delivery promises. The project will follow the
+needs uncovered through actual accessible use.
+
+## Getting started
+
+You need a Home Assistant instance and a long-lived access token from your
+Home Assistant user profile. Use an HTTPS address where possible. The app only
+allows unencrypted HTTP for a local address after a clear warning, because an
+HTTP connection exposes both commands and the token on the local network.
+
+On first connection, enter the instance address and token in the connection
+dialog. Later connections can reuse the token stored in your operating
+system's credential store.
+
+### Keyboard basics
+
+| Action | Shortcut |
+| --- | --- |
+| Connect to Home Assistant | `Ctrl+Shift+C` |
+| Administration Centre | `Ctrl+Shift+A` |
+| Developer Tools | `Ctrl+Shift+D` |
+| Settings | `Ctrl+,` |
+| Refresh | `F5` on Windows; `Cmd+R` on macOS |
+| Go to a saved view position | `Ctrl+1` through `Ctrl+9` |
+| Entity actions | `Enter`/`Space`; `Shift+Enter` for an adjustable control |
+| Context menu | `Shift+F10` or Applications key on Windows; right-click, Control-click, `VO+Shift+M`, or `Option+M` on macOS |
+
+## Run from source
+
+Python 3.12 or newer is required.
+
+### Windows
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
 python -m accessible_ha
 ```
 
-On macOS, activate the environment with:
+### macOS
 
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
+python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
 python -m accessible_ha
 ```
 
-If `python3.12` is not installed, install it with Homebrew first:
+If `python3.12` is unavailable, install it first with `brew install
+python@3.12`.
 
-```bash
-brew install python@3.12
-```
+## Test and build
 
-Run the tests with:
+Run the automated tests from an activated development environment:
 
 ```bash
 python -m pytest -q
 ```
 
-When running from source on macOS, the app switcher may show `Python` because
-the foreground application is the Python interpreter. Build the local `.app`
-bundle to test the real macOS app identity:
+Build a local Windows app folder:
+
+```powershell
+python scripts/build-windows-app.py
+```
+
+The executable is created at
+`dist/windows/Accessible Home Assistant/Accessible Home Assistant.exe`.
+
+Build a local macOS app bundle:
 
 ```bash
 python scripts/build-macos-app.py
 open "dist/macos/Accessible Home Assistant.app"
 ```
 
-The packaged app should appear in the Dock, app switcher, menu bar, and system
-dialogs as `Accessible Home Assistant`.
+The built bundle appears in the Dock, app switcher, menu bar and system
+dialogs as **Accessible Home Assistant**. It requests Local Network access
+because it connects to a Home Assistant instance on your LAN. If a local
+connection fails despite ping working, check **System Settings > Privacy &
+Security > Local Network**.
 
-The packaged macOS app declares Local Network access because it connects to a
-Home Assistant instance on your LAN. If ping works but the app reports a
-connection error such as `No route to host`, check System Settings > Privacy &
-Security > Local Network and make sure `Accessible Home Assistant` is enabled.
+For signing, release artifacts and CI details, see
+[docs/RELEASING.md](docs/RELEASING.md). For development and contribution
+guidance, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-On Windows, build the local PyInstaller folder from an activated environment:
-
-```powershell
-python scripts/build-windows-app.py
-```
-
-The Windows build includes the Tolk and NVDA Controller Client DLLs from
-`resources/`.
-
-The macOS build signs with `Accessible HA Local Code Signing` by default, so
-macOS continues to recognise local rebuilds as the same app. To use a different
-identity, set `MACOS_CODESIGN_IDENTITY` before running
-`scripts/build-macos-app.py`; notarization and DMG packaging are a separate
-release step. Set it explicitly to `-` only when an ad-hoc-signed build is
-intentional.
-
-For a free local signing identity, create a self-signed certificate in Keychain
-Access:
-
-1. Open Keychain Access and choose Certificate Assistant > Create a Certificate.
-2. Set the name to `Accessible HA Local Code Signing`.
-3. Set Identity Type to Self Signed Root and Certificate Type to Code Signing.
-4. Create it in the login keychain, then set the certificate to Always Trust for
-   Code Signing.
-
-Then build with (this is also the default):
-
-```bash
-MACOS_CODESIGN_IDENTITY="Accessible HA Local Code Signing" python scripts/build-macos-app.py
-```
-
-This does not require an Apple Developer account. It is intended for stable
-local testing on your Mac, not notarized public distribution.
-
-### Signing macOS release builds in GitHub Actions
-
-The macOS release workflow signs builds with the same identity when these
-repository Actions secrets are configured:
-
-- `MACOS_SIGNING_CERTIFICATE_P12_BASE64`: the Base64-encoded `.p12` export of
-  the `Accessible HA Local Code Signing` identity, including its private key.
-- `MACOS_SIGNING_CERTIFICATE_PASSWORD`: the password chosen when exporting that
-  `.p12` file.
-
-Export the identity from Keychain Access as a `.p12`, encode it without line
-wraps, then add the result as the first secret:
-
-```bash
-base64 < "Accessible HA Local Code Signing.p12" | tr -d '\n'
-```
-
-The workflow imports the identity into an ephemeral runner keychain, signs the
-app as `Accessible HA Local Code Signing`, and discards the keychain with the
-runner. Keep the `.p12` and its password private; anyone with both can sign a
-bundle as this app.
-
-GitHub Actions runs the test suite on macOS and Windows for pull requests.
-Tagged releases and manual runs build both platform artifacts.
-
-## Connecting Securely
-
-Create a long-lived access token from your Home Assistant profile and enter it
-in the connection dialog. After the connection succeeds, the token is stored
-by the operating system credential store. It is not written to a settings JSON
-file or the repository.
-
-HTTPS connections are preferred. The app only permits unencrypted HTTP for a
-local address after displaying a warning.
-
-## Keyboard Shortcuts
-
-- `Ctrl+Shift+C`: connect to Home Assistant.
-- `Ctrl+Shift+A`: open the Administration Centre.
-- `Ctrl+Shift+D`: open Developer Tools.
-- `Ctrl+,`: open Settings.
-- `Cmd+R` on macOS or `F5` on Windows: refresh.
-- `Ctrl+1` to `Ctrl+9`: move to a saved view position.
-
-## Influences And Components
+## Inspiration and authorship
 
 The native interaction approach is inspired by
 [FastSM](https://github.com/masonasons/FastSM),
 [FastGH](https://github.com/masonasons/FastGH), and
-[Sensor Readout](https://github.com/OnjLouis/accessible-sensor-readout).
+[Accessible Sensor Readout](https://github.com/OnjLouis/accessible-sensor-readout).
 
-Windows speech output includes Tolk and the NVDA Controller Client. macOS
-speech output uses Prism and prefers VoiceOver when it is available. Tolk and
-NVDA Controller Client notices are recorded in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Accessible Home Assistant is created by Kieran Little in close collaboration
+with **Codex**, OpenAI's coding agent. Codex helps explore designs, write and
+review code, tests and documentation; the project's direction, testing and
+release decisions remain human-led. Screen-reader testing and feedback are a
+core part of the work, not an afterthought.
+
+Windows speech support includes Tolk and the NVDA Controller Client. macOS
+speech support uses Prism and prefers VoiceOver when available. See
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for bundled-component notices.

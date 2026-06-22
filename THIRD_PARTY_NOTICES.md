@@ -1,9 +1,14 @@
 # Third-Party Notices
 
+This file records notices for third-party components bundled with the Windows
+application. Python packages installed as dependencies retain their own
+licenses and notices in their distributions; this file does not replace those
+licenses.
+
 ## Tolk
 
-`resources/Tolk.dll` is the Tolk dynamic-link library by Davy Kager, obtained
-from the portable build of
+`resources/Tolk.dll` is the Tolk dynamic-link library by Davy Kager. This copy
+was obtained from the portable build of
 [Accessible Sensor Readout](https://github.com/OnjLouis/accessible-sensor-readout).
 Tolk is made available under the MIT License:
 
@@ -30,9 +35,10 @@ SOFTWARE.
 ## NVDA Controller Client
 
 `resources/nvdaControllerClient64.dll` is distributed for communication with
-NVDA through Tolk. It was obtained from the portable build of Accessible
-Sensor Readout. NVDA is copyright NV Access Limited and contributors and is
-distributed under the GNU General Public License version 2 or later.
+NVDA through Tolk. This copy was obtained from the portable build of
+Accessible Sensor Readout. NVDA is copyright NV Access Limited and
+contributors and is distributed under the GNU General Public License version 2
+or later.
 
 Source and licensing information are available from:
 <https://github.com/nvaccess/nvda>
