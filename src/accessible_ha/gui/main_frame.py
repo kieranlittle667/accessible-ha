@@ -73,15 +73,17 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_CLOSE, self.on_close)
         self.auto_refresh_timer = wx.Timer(self)
         self.auto_refresh_in_progress = False
+        self.pending_auto_refresh_view: str | None = None
         self.closing = False
         self.Bind(wx.EVT_TIMER, self.on_auto_refresh_timer, self.auto_refresh_timer)
         self.Bind(wx.EVT_HOTKEY, self.on_global_hotkey, id=self.global_hotkey_id)
         self.refresh_views()
         self._update_auto_refresh()
         if isinstance(self.controller, BlankEntityController):
-            self.instance_label.SetLabel("Instance: Not connected")
+            self._set_instance_status("Not connected")
             self.status_bar.SetStatusText("Not connected. Use Connect to Home Assistant to begin.")
         else:
+            self._set_instance_status("Demo home")
             self.status_bar.SetStatusText("Demo mode. Connect to Home Assistant is not active yet.")
         hotkey_status = self._apply_global_hotkey(self.global_hotkey_text)
         if self.global_hotkey_text and not self.global_hotkey_registered:
@@ -96,8 +98,6 @@ class MainFrame(wx.Frame):
     def _build_ui(self) -> None:
         panel = wx.Panel(self)
         outer = wx.BoxSizer(wx.VERTICAL)
-        self.instance_label = wx.StaticText(panel, label="Instance: Demo home")
-        outer.Add(self.instance_label, 0, wx.ALL, 8)
 
         columns = wx.BoxSizer(wx.HORIZONTAL)
         view_column = wx.BoxSizer(wx.VERTICAL)
@@ -116,7 +116,11 @@ class MainFrame(wx.Frame):
         columns.Add(item_column, 1, wx.EXPAND)
         outer.Add(columns, 1, wx.EXPAND)
         panel.SetSizer(outer)
-        self.status_bar = self.CreateStatusBar()
+        self.status_bar = self.CreateStatusBar(2)
+        self.status_bar.SetStatusWidths([-1, 280])
+
+    def _set_instance_status(self, instance: str) -> None:
+        self.status_bar.SetStatusText(f"Instance: {instance}", 1)
 
     def _build_menu(self) -> None:
         bar = wx.MenuBar()
@@ -418,6 +422,7 @@ class MainFrame(wx.Frame):
         self.views.SetSelection(index)
         self.refresh_views()
         self._update_auto_refresh()
+        self._request_auto_refresh(queue_if_busy=True)
         self.item_list.SetFocus()
 
     def move_selected_view(self, direction: int) -> None:
@@ -444,6 +449,7 @@ class MainFrame(wx.Frame):
     def on_view_changed(self, _event: wx.CommandEvent) -> None:
         self.refresh_views()
         self._update_auto_refresh()
+        self._request_auto_refresh(queue_if_busy=True)
 
     def on_open_view(self, _event: wx.CommandEvent) -> None:
         self.refresh_views()
@@ -530,6 +536,7 @@ class MainFrame(wx.Frame):
         if target is self.views:
             self.refresh_views()
             self._update_auto_refresh()
+            self._request_auto_refresh(queue_if_busy=True)
         else:
             self.on_selection(None)
         return True
@@ -610,6 +617,7 @@ class MainFrame(wx.Frame):
         if target is self.views:
             self.refresh_views()
             self._update_auto_refresh()
+            self._request_auto_refresh(queue_if_busy=True)
         else:
             self.on_selection(None)
         return True
@@ -778,14 +786,19 @@ class MainFrame(wx.Frame):
             self.auto_refresh_timer.Stop()
 
     def on_auto_refresh_timer(self, _event: wx.TimerEvent) -> None:
+        self._request_auto_refresh()
+
+    def _request_auto_refresh(self, queue_if_busy: bool = False) -> None:
         if not isinstance(self.controller, LiveEntityController):
             self.auto_refresh_timer.Stop()
             return
+        view = self.current_view()
         if self.auto_refresh_in_progress:
+            if queue_if_busy:
+                self.pending_auto_refresh_view = view
             return
         self.auto_refresh_in_progress = True
         controller = self.controller
-        view = self.current_view()
         threading.Thread(
             target=self._refresh_current_view_in_background,
             args=(controller, view),
@@ -807,20 +820,23 @@ class MainFrame(wx.Frame):
         self, controller: LiveEntityController, error_message: str | None, refreshed_view: str = "Logbook"
     ) -> None:
         self.auto_refresh_in_progress = False
+        pending_view = self.pending_auto_refresh_view
+        self.pending_auto_refresh_view = None
         if self.closing or controller is not self.controller:
             return
         if error_message:
             self.status_bar.SetStatusText(error_message)
-            return
-        if self.current_view() != refreshed_view:
-            return
-        if refreshed_view == "Logbook":
-            self.refresh_views()
-            return
-        self.entity_collection = controller.cached_entities()
-        self._apply_favourites()
-        self.rebuild_view_list(refreshed_view)
-        self.refresh_views()
+        elif self.current_view() == refreshed_view:
+            if refreshed_view == "Logbook":
+                self.refresh_views()
+            else:
+                self.entity_collection = controller.cached_entities()
+                self._apply_favourites()
+                if set(self._available_views()) != set(self.view_order):
+                    self.rebuild_view_list(refreshed_view)
+                self.refresh_views()
+        if pending_view == self.current_view():
+            self._request_auto_refresh()
 
     def on_find(self, _event: wx.CommandEvent) -> None:
         dialog = wx.TextEntryDialog(self, "Search entity name, area, domain, or state:", "Find entities")
@@ -887,7 +903,7 @@ class MainFrame(wx.Frame):
         self.controller = live_controller
         self.entity_collection = collection
         self._apply_favourites()
-        self.instance_label.SetLabel(f"Instance: {settings.base_url}")
+        self._set_instance_status(settings.base_url)
         self.rebuild_view_list(self.current_view())
         self.refresh_views()
         self._update_auto_refresh()

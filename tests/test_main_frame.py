@@ -40,7 +40,7 @@ class MainFrameTests(unittest.TestCase):
 
     def test_blank_startup_has_no_demo_entities(self) -> None:
         frame = MainFrame(BlankEntityController(), self.config)
-        self.assertEqual(frame.instance_label.GetLabel(), "Instance: Not connected")
+        self.assertEqual(frame.status_bar.GetStatusText(1), "Instance: Not connected")
         self.assertEqual(frame.item_list.GetCount(), 0)
         self.assertEqual(frame.entity_collection.all(), [])
         self.assertIn("Not connected", frame.status_bar.GetStatusText())
@@ -409,7 +409,7 @@ class MainFrameTests(unittest.TestCase):
             frame._restore_saved_connection_worker(ConnectionSettings.create("https://ha.example"))
         self.assertIsInstance(frame.controller, LiveEntityController)
         self.assertEqual(credentials.loaded_url, "https://ha.example")
-        self.assertEqual(frame.instance_label.GetLabel(), "Instance: https://ha.example")
+        self.assertEqual(frame.status_bar.GetStatusText(1), "Instance: https://ha.example")
         frame.Destroy()
 
     @patch("accessible_ha.gui.main_frame.threading.Thread")
