@@ -136,12 +136,10 @@ class MainFrame(wx.Frame):
         bar.Append(application, "&Application")
 
         navigation = wx.Menu()
+        self.navigation_menu = navigation
         self.view_menu_items: list[wx.MenuItem] = []
-        for index, label in enumerate(self.view_order):
-            shortcut = f"\tCtrl+{index + 1}" if index < 9 else ""
-            item = navigation.Append(-1, f"{label}{shortcut}")
-            self.Bind(wx.EVT_MENU, lambda _event, view=index: self.go_to_view(view), item)
-            self.view_menu_items.append(item)
+        self.view_menu_ids: list[wx.WindowIDRef] = []
+        self._rebuild_view_menu_items()
         navigation.AppendSeparator()
         move_up_label = "Move selected view up"
         move_down_label = "Move selected view down"
@@ -190,6 +188,25 @@ class MainFrame(wx.Frame):
         bar.Append(administration, "Ad&ministration")
         self.SetMenuBar(bar)
         self.update_action_menu()
+
+    def _rebuild_view_menu_items(self) -> None:
+        """Replace view entries while reusing their finite native control IDs."""
+        for item in self.view_menu_items:
+            self.navigation_menu.Delete(item)
+        self.view_menu_items = []
+        while len(self.view_menu_ids) < len(self.view_order):
+            index = len(self.view_menu_ids)
+            item_id = wx.NewIdRef()
+            self.view_menu_ids.append(item_id)
+            self.Bind(
+                wx.EVT_MENU,
+                lambda _event, view=index: self.go_to_view(view),
+                id=item_id,
+            )
+        for index, label in enumerate(self.view_order):
+            shortcut = f"\tCtrl+{index + 1}" if index < 9 else ""
+            item = self.navigation_menu.Insert(index, self.view_menu_ids[index], f"{label}{shortcut}")
+            self.view_menu_items.append(item)
 
     def _bind_events(self) -> None:
         self.views.Bind(wx.EVT_LISTBOX, self.on_view_changed)
@@ -338,7 +355,7 @@ class MainFrame(wx.Frame):
             else 0
         )
         self.views.SetSelection(selected)
-        self._build_menu()
+        self._rebuild_view_menu_items()
 
     def selected_item(self) -> Entity | ActivityEntry | None:
         selection = self.item_list.GetSelection()

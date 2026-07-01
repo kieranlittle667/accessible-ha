@@ -56,6 +56,17 @@ class MainFrameTests(unittest.TestCase):
         self.assertEqual(restored.views.GetString(1), "Logbook")
         restored.Destroy()
 
+    def test_rebuilding_views_reuses_native_menu_ids(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        original_ids = [int(item_id) for item_id in frame.view_menu_ids]
+
+        for _ in range(100):
+            frame.rebuild_view_list(frame.current_view())
+
+        self.assertEqual([int(item_id) for item_id in frame.view_menu_ids], original_ids)
+        self.assertEqual(len(frame.view_menu_items), len(frame.view_order))
+        frame.Destroy()
+
     def test_favourite_choice_is_saved_and_restored(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
         entity = frame.entity_collection.in_domains("fan")[0]
