@@ -31,11 +31,38 @@ class CredentialStore:
         return keyring
 
     def _set_password(self, service: str, account: str, password: str) -> None:
-        if platform.system() == "Darwin" and self._macos_update_or_set_password(
-            service, account, password
-        ):
-            return
-        self._keyring().set_password(service, account, password)
+        try:
+            if platform.system() == "Darwin" and self._macos_update_or_set_password(
+                service, account, password
+            ):
+                return
+            self._keyring().set_password(service, account, password)
+        except CredentialStoreUnavailable:
+            raise
+        except Exception as error:
+            raise CredentialStoreUnavailable(
+                f"Could not save credentials in the operating system vault: {error}"
+            ) from error
+
+    def _get_password(self, service: str, account: str) -> str | None:
+        try:
+            return self._keyring().get_password(service, account)
+        except CredentialStoreUnavailable:
+            raise
+        except Exception as error:
+            raise CredentialStoreUnavailable(
+                f"Could not read credentials from the operating system vault: {error}"
+            ) from error
+
+    def _delete_password(self, service: str, account: str) -> None:
+        try:
+            self._keyring().delete_password(service, account)
+        except CredentialStoreUnavailable:
+            raise
+        except Exception as error:
+            raise CredentialStoreUnavailable(
+                f"Could not delete credentials from the operating system vault: {error}"
+            ) from error
 
     def _macos_update_or_set_password(
         self, service: str, account: str, password: str
@@ -80,10 +107,10 @@ class CredentialStore:
         self._set_password(self.SERVICE_NAME, instance_url, refresh_token)
 
     def load_refresh_token(self, instance_url: str) -> str | None:
-        return self._keyring().get_password(self.SERVICE_NAME, instance_url)
+        return self._get_password(self.SERVICE_NAME, instance_url)
 
     def delete_refresh_token(self, instance_url: str) -> None:
-        self._keyring().delete_password(self.SERVICE_NAME, instance_url)
+        self._delete_password(self.SERVICE_NAME, instance_url)
 
     def save_api_token(self, instance_url: str, token: str) -> None:
         """Save a manually supplied HA API token in the OS vault, not a file."""
@@ -96,13 +123,13 @@ class CredentialStore:
         )
 
     def load_api_token(self, instance_url: str) -> str | None:
-        return self._keyring().get_password(
+        return self._get_password(
             self.SERVICE_NAME,
             f"{self.API_TOKEN_PREFIX}{instance_url}",
         )
 
     def delete_api_token(self, instance_url: str) -> None:
-        self._keyring().delete_password(
+        self._delete_password(
             self.SERVICE_NAME,
             f"{self.API_TOKEN_PREFIX}{instance_url}",
         )

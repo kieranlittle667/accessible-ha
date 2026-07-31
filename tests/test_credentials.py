@@ -1,7 +1,10 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from accessible_ha.security.credential_store import CredentialStore
+from accessible_ha.security.credential_store import (
+    CredentialStore,
+    CredentialStoreUnavailable,
+)
 
 
 class CredentialStoreTests(unittest.TestCase):
@@ -61,6 +64,26 @@ class CredentialStoreTests(unittest.TestCase):
     def test_credential_store_has_no_filesystem_path(self) -> None:
         store = CredentialStore()
         self.assertFalse(hasattr(store, "storage_path"))
+
+    def test_backend_read_failure_has_a_user_facing_error(self) -> None:
+        backend = Mock()
+        backend.get_password.side_effect = RuntimeError("vault is locked")
+        store = CredentialStore()
+        with patch.object(store, "_keyring", return_value=backend):
+            with self.assertRaisesRegex(
+                CredentialStoreUnavailable, "Could not read credentials"
+            ):
+                store.load_api_token("https://ha.example")
+
+    def test_backend_write_failure_has_a_user_facing_error(self) -> None:
+        backend = Mock()
+        backend.set_password.side_effect = RuntimeError("vault is locked")
+        store = CredentialStore()
+        with patch.object(store, "_keyring", return_value=backend):
+            with self.assertRaisesRegex(
+                CredentialStoreUnavailable, "Could not save credentials"
+            ):
+                store.save_api_token("https://ha.example", "secret")
 
 
 if __name__ == "__main__":

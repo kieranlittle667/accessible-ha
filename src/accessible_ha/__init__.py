@@ -1,3 +1,3 @@
 """Accessible Home Assistant native desktop client."""
 
-__version__ = "0.1.2"
+__version__ = "0.1.7"

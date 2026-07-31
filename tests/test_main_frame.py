@@ -100,6 +100,7 @@ class MainFrameTests(unittest.TestCase):
         frame.on_auto_refresh_timer(None)
         thread.assert_called_once()
         thread.return_value.start.assert_called_once_with()
+        self.assertEqual(thread.call_args.kwargs["args"], (controller, "Logbook", False))
         controller.refresh_activity.assert_not_called()
         frame.Destroy()
 
@@ -114,8 +115,85 @@ class MainFrameTests(unittest.TestCase):
 
         frame.on_auto_refresh_timer(None)
 
-        self.assertEqual(thread.call_args.kwargs["args"], (controller, "All entities"))
+        self.assertEqual(
+            thread.call_args.kwargs["args"],
+            (controller, "All entities", False),
+        )
         controller.refresh.assert_not_called()
+        frame.Destroy()
+
+    @patch("accessible_ha.gui.main_frame.threading.Thread")
+    def test_manual_logbook_refresh_runs_in_background(self, thread) -> None:
+        controller = LiveEntityController(DummyClient())
+        controller.refresh()
+        frame = MainFrame(controller, self.config)
+        controller.refresh_activity = Mock()
+
+        frame.on_refresh(None)
+
+        self.assertEqual(thread.call_args.kwargs["args"], (controller, "Logbook", True))
+        thread.return_value.start.assert_called_once_with()
+        controller.refresh_activity.assert_not_called()
+        self.assertEqual(frame.status_bar.GetStatusText(), "Refreshing Logbook...")
+        frame.Destroy()
+
+    @patch("accessible_ha.gui.main_frame.threading.Thread")
+    def test_manual_refresh_is_queued_when_auto_refresh_is_busy(self, thread) -> None:
+        controller = LiveEntityController(DummyClient())
+        controller.refresh()
+        frame = MainFrame(controller, self.config)
+
+        frame.on_auto_refresh_timer(None)
+        frame.on_refresh(None)
+
+        self.assertEqual(frame.pending_auto_refresh_view, "Logbook")
+        self.assertTrue(frame.pending_auto_refresh_manual)
+        self.assertEqual(
+            frame.status_bar.GetStatusText(),
+            "Refresh queued for Logbook.",
+        )
+
+        frame._complete_auto_refresh(controller, None, "Logbook")
+
+        self.assertEqual(thread.call_count, 2)
+        self.assertEqual(thread.call_args.kwargs["args"], (controller, "Logbook", True))
+        self.assertEqual(frame.status_bar.GetStatusText(), "Refreshing Logbook...")
+        frame.Destroy()
+
+    def test_manual_logbook_refresh_updates_items_and_reports_completion(self) -> None:
+        old = ActivityEntry("2026-05-26T10:00:00+00:00", "Old", "changed")
+        new = ActivityEntry("2026-05-26T11:00:00+00:00", "New", "changed")
+        client = DummyClient(logbook_entries=[old])
+        controller = LiveEntityController(client)
+        controller.refresh()
+        frame = MainFrame(controller, self.config)
+        client._logbook_entries = [new, old]
+
+        controller.refresh_activity()
+        frame._complete_auto_refresh(controller, None, "Logbook", True)
+
+        self.assertEqual(frame.items[0], new)
+        self.assertEqual(frame.status_bar.GetStatusText(), "Logbook refreshed.")
+        frame.Destroy()
+
+    def test_unexpected_refresh_error_does_not_disable_future_refreshes(self) -> None:
+        controller = LiveEntityController(DummyClient())
+        controller.refresh()
+        frame = MainFrame(controller, self.config)
+        controller.refresh_activity = Mock(side_effect=RuntimeError("unexpected response"))
+        frame.auto_refresh_in_progress = True
+
+        with patch(
+            "accessible_ha.gui.main_frame.wx.CallAfter",
+            side_effect=lambda callback, *args: callback(*args),
+        ):
+            frame._refresh_current_view_in_background(controller, "Logbook")
+
+        self.assertFalse(frame.auto_refresh_in_progress)
+        self.assertEqual(
+            frame.status_bar.GetStatusText(),
+            "Refresh failed: unexpected response",
+        )
         frame.Destroy()
 
     def test_logbook_refresh_preserves_selected_activity_when_newer_entries_arrive(self) -> None:

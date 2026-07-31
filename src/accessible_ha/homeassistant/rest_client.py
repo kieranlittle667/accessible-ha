@@ -23,6 +23,10 @@ class HomeAssistantRestClient:
 
     def states(self) -> list[Entity]:
         data = self._request("GET", "/api/states")
+        if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+            raise HomeAssistantRequestError(
+                "Home Assistant returned an invalid entity list."
+            )
         return [
             Entity(
                 entity_id=item["entity_id"],
@@ -68,6 +72,10 @@ class HomeAssistantRestClient:
         if timestamp:
             path = f"{path}/{quote(timestamp, safe=':-+T')}"
         data = self._request("GET", path)
+        if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+            raise HomeAssistantRequestError(
+                "Home Assistant returned an invalid Logbook response."
+            )
         return [
             ActivityEntry(
                 when=str(item.get("when", "")),
@@ -99,10 +107,16 @@ class HomeAssistantRestClient:
     def call_developer_action(
         self, domain: str, action: str, data: dict[str, object] | None = None
     ) -> object:
-        return self._request("POST", f"/api/services/{quote(domain)}/{quote(action)}", data or {})
+        return self._request(
+            "POST",
+            f"/api/services/{quote(domain, safe='')}/{quote(action, safe='')}",
+            data or {},
+        )
 
     def fire_event(self, event_type: str, data: dict[str, object] | None = None) -> object:
-        return self._request("POST", f"/api/events/{quote(event_type)}", data or {})
+        return self._request(
+            "POST", f"/api/events/{quote(event_type, safe='')}", data or {}
+        )
 
     def set_state(
         self, entity_id: str, state: str, attributes: dict[str, object] | None = None
@@ -114,14 +128,17 @@ class HomeAssistantRestClient:
         )
 
     def ui_configuration(self, kind: str, config_id: str) -> dict[str, object]:
-        return self._request("GET", f"/api/config/{quote(kind)}/config/{quote(config_id)}")
+        return self._request(
+            "GET",
+            f"/api/config/{quote(kind, safe='')}/config/{quote(config_id, safe='')}",
+        )
 
     def save_ui_configuration(
         self, kind: str, config_id: str, configuration: dict[str, object]
     ) -> object:
         return self._request(
             "POST",
-            f"/api/config/{quote(kind)}/config/{quote(config_id)}",
+            f"/api/config/{quote(kind, safe='')}/config/{quote(config_id, safe='')}",
             configuration,
         )
 
@@ -155,6 +172,10 @@ class HomeAssistantRestClient:
         except URLError as error:
             raise HomeAssistantRequestError(
                 f"Could not connect to Home Assistant: {error.reason}."
+            ) from error
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise HomeAssistantRequestError(
+                "Home Assistant returned a response that was not valid JSON."
             ) from error
 
 def _logbook_message(item: dict[str, object]) -> str:

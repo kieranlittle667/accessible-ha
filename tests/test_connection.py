@@ -24,6 +24,22 @@ class ConnectionTests(unittest.TestCase):
         with self.assertRaises(ConnectionValidationError):
             ConnectionSettings.create("http://example.com:8123", allow_insecure_local=True)
 
+    def test_invalid_port_is_reported_as_a_connection_error(self) -> None:
+        with self.assertRaisesRegex(ConnectionValidationError, "valid Home Assistant"):
+            ConnectionSettings.create("https://home.example:99999")
+        with self.assertRaisesRegex(ConnectionValidationError, "valid Home Assistant port"):
+            ConnectionSettings.create("https://home.example:")
+
+    def test_path_query_and_fragment_are_rejected(self) -> None:
+        for address in (
+            "https://home.example/api",
+            "https://home.example?redirect=elsewhere",
+            "https://home.example#section",
+        ):
+            with self.subTest(address=address):
+                with self.assertRaisesRegex(ConnectionValidationError, "without a path"):
+                    ConnectionSettings.create(address)
+
 
 class OAuthTests(unittest.TestCase):
     def setUp(self) -> None:

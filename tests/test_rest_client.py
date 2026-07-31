@@ -3,7 +3,10 @@ import unittest
 from unittest.mock import patch
 
 from accessible_ha.homeassistant.connection import ConnectionSettings
-from accessible_ha.homeassistant.rest_client import HomeAssistantRestClient
+from accessible_ha.homeassistant.rest_client import (
+    HomeAssistantRequestError,
+    HomeAssistantRestClient,
+)
 
 
 class _Response:
@@ -21,6 +24,26 @@ class _Response:
 
 
 class RestClientTests(unittest.TestCase):
+    def test_invalid_logbook_payload_has_a_user_facing_error(self) -> None:
+        client = HomeAssistantRestClient(
+            ConnectionSettings.create("https://ha.example"), "token"
+        )
+        with patch.object(client, "_request", return_value={"message": "not a list"}):
+            with self.assertRaisesRegex(
+                HomeAssistantRequestError, "invalid Logbook response"
+            ):
+                client.logbook()
+
+    def test_invalid_entity_payload_has_a_user_facing_error(self) -> None:
+        client = HomeAssistantRestClient(
+            ConnectionSettings.create("https://ha.example"), "token"
+        )
+        with patch.object(client, "_request", return_value=["not an entity"]):
+            with self.assertRaisesRegex(
+                HomeAssistantRequestError, "invalid entity list"
+            ):
+                client.states()
+
     def test_logbook_maps_activity_entries(self) -> None:
         client = HomeAssistantRestClient(
             ConnectionSettings.create("https://ha.example"), "token"
@@ -50,6 +73,24 @@ class RestClientTests(unittest.TestCase):
             client.call_developer_action("light", "turn_on", {"entity_id": "light.hall"})
         request.assert_called_once_with(
             "POST", "/api/services/light/turn_on", {"entity_id": "light.hall"}
+        )
+
+    def test_dynamic_route_segments_cannot_change_the_api_path(self) -> None:
+        client = HomeAssistantRestClient(
+            ConnectionSettings.create("https://ha.example"), "token"
+        )
+        with patch.object(client, "_request", return_value={}) as request:
+            client.call_developer_action("light/admin", "turn/on", {})
+            client.fire_event("test/event", {})
+            client.ui_configuration("automation/admin", "entry/id")
+        self.assertEqual(
+            request.call_args_list[0].args[1],
+            "/api/services/light%2Fadmin/turn%2Fon",
+        )
+        self.assertEqual(request.call_args_list[1].args[1], "/api/events/test%2Fevent")
+        self.assertEqual(
+            request.call_args_list[2].args[1],
+            "/api/config/automation%2Fadmin/config/entry%2Fid",
         )
 
     def test_states_and_events_developer_operations_use_documented_routes(self) -> None:

@@ -74,6 +74,7 @@ class MainFrame(wx.Frame):
         self.auto_refresh_timer = wx.Timer(self)
         self.auto_refresh_in_progress = False
         self.pending_auto_refresh_view: str | None = None
+        self.pending_auto_refresh_manual = False
         self.closing = False
         self.Bind(wx.EVT_TIMER, self.on_auto_refresh_timer, self.auto_refresh_timer)
         self.Bind(wx.EVT_HOTKEY, self.on_global_hotkey, id=self.global_hotkey_id)
@@ -787,14 +788,19 @@ class MainFrame(wx.Frame):
         self.speech.speak(message, interrupt=True)
 
     def on_refresh(self, _event: wx.CommandEvent) -> None:
-        self.entity_collection = self.controller.refresh()
+        view = self.current_view()
+        if isinstance(self.controller, LiveEntityController):
+            self._request_auto_refresh(manual=True)
+            return
+        try:
+            self.entity_collection = self.controller.refresh()
+        except HomeAssistantRequestError as error:
+            self.status_bar.SetStatusText(str(error))
+            return
         self._apply_favourites()
-        self.rebuild_view_list(self.current_view())
-        if hasattr(self.controller, "cached_entities"):
-            if self.current_view() == "Logbook":
-                self.controller.refresh_activity()
+        self.rebuild_view_list(view)
         self.refresh_views()
-        self.status_bar.SetStatusText(f"{self.current_view()} refreshed.")
+        self.status_bar.SetStatusText(f"{view} refreshed.")
 
     def _update_auto_refresh(self) -> None:
         if isinstance(self.controller, LiveEntityController):
@@ -805,40 +811,64 @@ class MainFrame(wx.Frame):
     def on_auto_refresh_timer(self, _event: wx.TimerEvent) -> None:
         self._request_auto_refresh()
 
-    def _request_auto_refresh(self, queue_if_busy: bool = False) -> None:
+    def _request_auto_refresh(
+        self, queue_if_busy: bool = False, manual: bool = False
+    ) -> None:
         if not isinstance(self.controller, LiveEntityController):
             self.auto_refresh_timer.Stop()
             return
         view = self.current_view()
         if self.auto_refresh_in_progress:
-            if queue_if_busy:
+            if queue_if_busy or manual:
                 self.pending_auto_refresh_view = view
+                self.pending_auto_refresh_manual = manual
+            if manual:
+                self.status_bar.SetStatusText(f"Refresh queued for {view}.")
             return
         self.auto_refresh_in_progress = True
         controller = self.controller
+        if manual:
+            self.status_bar.SetStatusText(f"Refreshing {view}...")
         threading.Thread(
             target=self._refresh_current_view_in_background,
-            args=(controller, view),
+            args=(controller, view, manual),
             daemon=True,
         ).start()
 
-    def _refresh_current_view_in_background(self, controller: LiveEntityController, view: str) -> None:
+    def _refresh_current_view_in_background(
+        self, controller: LiveEntityController, view: str, manual: bool = False
+    ) -> None:
         try:
             if view == "Logbook":
                 controller.refresh_activity()
             else:
                 controller.refresh()
         except HomeAssistantRequestError as error:
-            wx.CallAfter(self._complete_auto_refresh, controller, str(error), view)
+            wx.CallAfter(self._complete_auto_refresh, controller, str(error), view, manual)
             return
-        wx.CallAfter(self._complete_auto_refresh, controller, None, view)
+        except Exception as error:
+            wx.CallAfter(
+                self._complete_auto_refresh,
+                controller,
+                f"Refresh failed: {error}",
+                view,
+                manual,
+            )
+            return
+        wx.CallAfter(self._complete_auto_refresh, controller, None, view, manual)
 
     def _complete_auto_refresh(
-        self, controller: LiveEntityController, error_message: str | None, refreshed_view: str = "Logbook"
+        self,
+        controller: LiveEntityController,
+        error_message: str | None,
+        refreshed_view: str = "Logbook",
+        manual: bool = False,
     ) -> None:
         self.auto_refresh_in_progress = False
         pending_view = self.pending_auto_refresh_view
+        pending_manual = self.pending_auto_refresh_manual
         self.pending_auto_refresh_view = None
+        self.pending_auto_refresh_manual = False
         if self.closing or controller is not self.controller:
             return
         if error_message:
@@ -852,8 +882,10 @@ class MainFrame(wx.Frame):
                 if set(self._available_views()) != set(self.view_order):
                     self.rebuild_view_list(refreshed_view)
                 self.refresh_views()
+            if manual:
+                self.status_bar.SetStatusText(f"{refreshed_view} refreshed.")
         if pending_view == self.current_view():
-            self._request_auto_refresh()
+            self._request_auto_refresh(manual=pending_manual)
 
     def on_find(self, _event: wx.CommandEvent) -> None:
         dialog = wx.TextEntryDialog(self, "Search entity name, area, domain, or state:", "Find entities")
