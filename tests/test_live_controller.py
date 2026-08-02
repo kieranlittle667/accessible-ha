@@ -1,8 +1,11 @@
 import unittest
 from unittest.mock import Mock
 
-from accessible_ha.homeassistant.live_controller import LiveEntityController
-from accessible_ha.models import Entity
+from accessible_ha.homeassistant.live_controller import (
+    MAX_CACHED_ACTIVITY_ENTRIES,
+    LiveEntityController,
+)
+from accessible_ha.models import ActivityEntry, Entity
 
 
 class LiveEntityControllerTests(unittest.TestCase):
@@ -25,6 +28,42 @@ class LiveEntityControllerTests(unittest.TestCase):
         self.controller.activity()
         self.controller.refresh_activity()
         self.assertEqual(self.client.logbook.call_count, 2)
+
+    def test_activity_refresh_requests_only_entries_since_the_newest_cached_event(self) -> None:
+        older = ActivityEntry("2026-08-02T10:00:00+00:00", "Older", "changed")
+        newer = ActivityEntry("2026-08-02T11:00:00+00:00", "Newer", "changed")
+        self.client.logbook.side_effect = [[older], [newer, older]]
+
+        self.controller.activity()
+        activity = self.controller.refresh_activity()
+
+        self.client.logbook.assert_called_with(older.when)
+        self.assertEqual(activity, [newer, older])
+
+    def test_full_activity_refresh_does_not_merge_stale_entries(self) -> None:
+        stale = ActivityEntry("2026-08-01T10:00:00+00:00", "Stale", "changed")
+        current = ActivityEntry("2026-08-02T10:00:00+00:00", "Current", "changed")
+        self.client.logbook.side_effect = [[stale], [current]]
+        self.controller.activity()
+
+        activity = self.controller.refresh_activity(full=True)
+
+        self.client.logbook.assert_called_with()
+        self.assertEqual(activity, [current])
+
+    def test_activity_cache_is_bounded_to_protect_long_running_sessions(self) -> None:
+        self.client.logbook.return_value = [
+            ActivityEntry(
+                f"2026-08-02T10:{index // 60:02d}:{index % 60:02d}+00:00",
+                str(index),
+                "changed",
+            )
+            for index in range(MAX_CACHED_ACTIVITY_ENTRIES + 50)
+        ]
+
+        activity = self.controller.activity()
+
+        self.assertEqual(len(activity), MAX_CACHED_ACTIVITY_ENTRIES)
 
     def test_light_brightness_maps_to_service_data(self) -> None:
         entity = Entity("light.hall", "Hall light", "on", attributes={"brightness": 128})

@@ -176,6 +176,42 @@ class MainFrameTests(unittest.TestCase):
         self.assertEqual(frame.status_bar.GetStatusText(), "Logbook refreshed.")
         frame.Destroy()
 
+    def test_unchanged_refresh_does_not_rebuild_the_native_item_list(self) -> None:
+        controller = LiveEntityController(DummyClient())
+        controller.refresh()
+        frame = MainFrame(controller, self.config)
+        frame.refresh_views()
+
+        with (
+            patch.object(frame.item_list, "Set") as set_items,
+            patch.object(frame.item_list, "SetString") as set_string,
+            patch.object(frame.item_list, "SetSelection") as set_selection,
+        ):
+            frame.refresh_views()
+
+        set_items.assert_not_called()
+        set_string.assert_not_called()
+        set_selection.assert_not_called()
+        frame.Destroy()
+
+    def test_minimizing_stops_polling_and_restoring_refreshes(self) -> None:
+        controller = LiveEntityController(DummyClient())
+        controller.refresh()
+        frame = MainFrame(controller, self.config)
+        iconize = Mock()
+        iconize.IsIconized.return_value = True
+
+        frame.on_iconize(iconize)
+
+        self.assertFalse(frame.auto_refresh_timer.IsRunning())
+        iconize.IsIconized.return_value = False
+        with patch.object(frame, "_request_auto_refresh") as refresh:
+            frame.on_iconize(iconize)
+        self.assertTrue(frame.auto_refresh_timer.IsRunning())
+        refresh.assert_called_once_with(queue_if_busy=True)
+        self.assertEqual(iconize.Skip.call_count, 2)
+        frame.Destroy()
+
     def test_unexpected_refresh_error_does_not_disable_future_refreshes(self) -> None:
         controller = LiveEntityController(DummyClient())
         controller.refresh()
@@ -567,7 +603,7 @@ class DummyClient:
     def states(self):
         return self._states
 
-    def logbook(self):
+    def logbook(self, _timestamp=None):
         return list(self._logbook_entries)
 
 

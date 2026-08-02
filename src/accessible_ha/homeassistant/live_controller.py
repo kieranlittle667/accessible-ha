@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from accessible_ha.homeassistant.rest_client import HomeAssistantRestClient
-from accessible_ha.models import ActivityEntry, Entity, EntityCollection
+from accessible_ha.models import ActivityEntry, Entity, EntityCollection, sort_activity
+
+
+MAX_CACHED_ACTIVITY_ENTRIES = 2_000
 
 
 class LiveEntityController:
@@ -21,12 +24,41 @@ class LiveEntityController:
 
     def activity(self) -> list[ActivityEntry]:
         if self._activity is None:
-            self._activity = self.client.logbook()
+            self._activity = self._bounded_activity(self.client.logbook())
         return list(self._activity)
 
-    def refresh_activity(self) -> list[ActivityEntry]:
-        self._activity = self.client.logbook()
+    def refresh_activity(self, *, full: bool = False) -> list[ActivityEntry]:
+        newest_timestamp = None if full else self._newest_activity_timestamp()
+        fresh = (
+            self.client.logbook(newest_timestamp)
+            if newest_timestamp
+            else self.client.logbook()
+        )
+        existing = [] if full or self._activity is None else self._activity
+        self._activity = self._bounded_activity([*fresh, *existing])
         return list(self._activity)
+
+    def _newest_activity_timestamp(self) -> str | None:
+        if not self._activity:
+            return None
+        return next(
+            (entry.when for entry in sort_activity(self._activity) if "T" in entry.when),
+            None,
+        )
+
+    @staticmethod
+    def _bounded_activity(entries: list[ActivityEntry]) -> list[ActivityEntry]:
+        unique: list[ActivityEntry] = []
+        seen: set[tuple[str, str, str, str]] = set()
+        for entry in sort_activity(entries):
+            key = (entry.when, entry.entity_id, entry.name, entry.message)
+            if key in seen:
+                continue
+            seen.add(key)
+            unique.append(entry)
+            if len(unique) == MAX_CACHED_ACTIVITY_ENTRIES:
+                break
+        return unique
 
     def perform_action(
         self, entity: Entity, action: str, value: float | str | None = None

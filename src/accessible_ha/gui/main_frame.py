@@ -71,6 +71,7 @@ class MainFrame(wx.Frame):
         self._bind_events()
         self._install_macos_context_menu()
         self.Bind(wx.EVT_CLOSE, self.on_close)
+        self.Bind(wx.EVT_ICONIZE, self.on_iconize)
         self.auto_refresh_timer = wx.Timer(self)
         self.auto_refresh_in_progress = False
         self.pending_auto_refresh_view: str | None = None
@@ -419,22 +420,36 @@ class MainFrame(wx.Frame):
                 labels.append(f"{item.area}: {item.spoken_label()}")
             else:
                 labels.append(item.spoken_label())
+        selection = wx.NOT_FOUND
+        if self.items:
+            selection = next(
+                (
+                    index
+                    for index, item in enumerate(self.items)
+                    if self._item_selection_key(item) == selected_key
+                ),
+                previous_selection if 0 <= previous_selection < len(self.items) else 0,
+            )
+        self._sync_item_list(labels, selection)
+        self.update_action_menu()
+
+    def _sync_item_list(self, labels: list[str], selection: int) -> None:
+        current_labels = list(self.item_list.GetStrings())
+        current_selection = self.item_list.GetSelection()
+        if current_labels == labels and current_selection == selection:
+            return
         self.item_list.Freeze()
         try:
-            self.item_list.Set(labels)
-            if self.items:
-                selection = next(
-                    (
-                        index
-                        for index, item in enumerate(self.items)
-                        if self._item_selection_key(item) == selected_key
-                    ),
-                    previous_selection if 0 <= previous_selection < len(self.items) else 0,
-                )
+            if len(current_labels) == len(labels):
+                for index, label in enumerate(labels):
+                    if current_labels[index] != label:
+                        self.item_list.SetString(index, label)
+            else:
+                self.item_list.Set(labels)
+            if selection != wx.NOT_FOUND and self.item_list.GetSelection() != selection:
                 self.item_list.SetSelection(selection)
         finally:
             self.item_list.Thaw()
-        self.update_action_menu()
 
     def go_to_view(self, index: int) -> None:
         self.views.SetSelection(index)
@@ -803,10 +818,18 @@ class MainFrame(wx.Frame):
         self.status_bar.SetStatusText(f"{view} refreshed.")
 
     def _update_auto_refresh(self) -> None:
-        if isinstance(self.controller, LiveEntityController):
+        if isinstance(self.controller, LiveEntityController) and not self.IsIconized():
             self.auto_refresh_timer.Start(AUTO_REFRESH_INTERVAL_MS)
         else:
             self.auto_refresh_timer.Stop()
+
+    def on_iconize(self, event: wx.IconizeEvent) -> None:
+        if event.IsIconized():
+            self.auto_refresh_timer.Stop()
+        else:
+            self._update_auto_refresh()
+            self._request_auto_refresh(queue_if_busy=True)
+        event.Skip()
 
     def on_auto_refresh_timer(self, _event: wx.TimerEvent) -> None:
         self._request_auto_refresh()
@@ -840,7 +863,7 @@ class MainFrame(wx.Frame):
     ) -> None:
         try:
             if view == "Logbook":
-                controller.refresh_activity()
+                controller.refresh_activity(full=manual)
             else:
                 controller.refresh()
         except HomeAssistantRequestError as error:
