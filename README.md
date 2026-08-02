@@ -33,8 +33,8 @@ Assistant web interface.
 - Supports type-ahead navigation in the views and items lists, plus a Find
   command for searching entity name, area, domain or state.
 - Keeps live Home Assistant data current with conservative background polling
-  while connected. The active live view is refreshed off the UI thread so the
-  interface remains responsive.
+  while connected. Logbook polling requests only new activity, unchanged
+  native lists are left alone, and polling pauses while the app is minimized.
 - Includes a manual Refresh command for forcing the current data to reload.
 - Includes an Administration Centre for dashboards, automations and scripts;
   a Developer Tools window for actions, targets, fields, states and events;
