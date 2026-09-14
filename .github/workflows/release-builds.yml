@@ -87,6 +87,9 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/accessible-ha-signing.keychain-db" || true
           rm -f "$RUNNER_TEMP/accessible-ha-signing.p12"
 
+      - name: Smoke test packaged app
+        run: python scripts/smoke-build.py dist/macos/accessible-ha.app/Contents/MacOS/accessible-ha
+
       - name: Package app
         run: ditto -c -k --keepParent "dist/macos/accessible-ha.app" "dist/accessible-ha-macOS-${{ matrix.arch }}.zip"
 
@@ -135,6 +138,9 @@ jobs:
 
       - name: Build app
         run: python scripts/build-windows-app.py
+
+      - name: Smoke test packaged app
+        run: python scripts/smoke-build.py dist/windows/accessible-ha/accessible-ha.exe
 
       - name: Package app
         shell: pwsh

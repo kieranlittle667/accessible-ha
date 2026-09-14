@@ -56,11 +56,13 @@ previous-release update. Real LaunchServices/VoiceOver behavior, local certifica
 trust, quarantine prompts, Keychain access and live HA connectivity still need the
 packaged smoke test below. A passing Windows test suite is not Mac validation.
 
-The first PR CI run on Apple Silicon passed **322 tests and 3 subtests**, with
+The first PR CI run on both Apple Silicon and Intel passed **322 tests and 3 subtests**, with
 one Windows-specific test skipped, including both native Mac integration tests.
 Dependency advisories reported no known vulnerabilities and the high-severity
 Bandit gate passed. See [PR #16](https://github.com/kieranlittle667/accessible-ha/pull/16)
-for final results on all platforms.
+for final results on all platforms. Release jobs also launch the packaged app
+in demo mode for a bounded startup smoke test before uploading its ZIP; this
+does not connect to HA or read saved credentials.
 
 ## Packaged smoke test on each Mac architecture
 
