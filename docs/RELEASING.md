@@ -18,7 +18,7 @@ location is deliberately established. Never embed a GitHub token in the app.
 The updater's repository and allowed download hosts are fixed in source;
 changing distribution requires a reviewed build and compatible signing tools.
 
-Version **0.2.1** introduces mandatory update signatures. Existing older apps
+Version **0.2.2** introduces mandatory update signatures. Existing older apps
 cannot gain that protection retroactively. Distribute the first protected build
 through a trusted, independently verified channel and install it manually;
 do not rely on an older updater to establish the new trust root. A signature
@@ -138,10 +138,10 @@ the offline Ed25519 key. No Windows certificate or paid Apple account is needed.
    - `accessible-ha-macOS-arm64.zip`
    - `accessible-ha-macOS-x86_64.zip`
 5. On the trusted signing computer, with the checkout matching the tag, sign
-   all packages together (replace `v0.2.1` with the actual release version):
+   all packages together (replace `v0.2.2` with the actual release version):
 
 ```powershell
-python scripts/sign-release.py --tag v0.2.1 --asset "Windows:x86_64:dist/accessible-ha-Windows-x86_64.zip" --asset "Darwin:arm64:dist/accessible-ha-macOS-arm64.zip" --asset "Darwin:x86_64:dist/accessible-ha-macOS-x86_64.zip" --output dist/accessible-ha-update.json
+python scripts/sign-release.py --tag v0.2.2 --asset "Windows:x86_64:dist/accessible-ha-Windows-x86_64.zip" --asset "Darwin:arm64:dist/accessible-ha-macOS-arm64.zip" --asset "Darwin:x86_64:dist/accessible-ha-macOS-x86_64.zip" --output dist/accessible-ha-update.json
 ```
 
 The script checks the native-vault key against the pinned public key, validates

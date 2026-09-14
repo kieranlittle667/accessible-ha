@@ -4,6 +4,10 @@
 > copies, atomic bundle exchange, helper readiness and restart handling. Its test
 > results supplement the original security evidence below.
 
+> Release follow-up: the Intel packaged startup check blocked publication of
+> v0.2.1 due to an OpenSSL conflict. Version 0.2.2 includes the static-link fix;
+> see [macOS packaging evidence](MACOS_UPDATER.md#intel-packaging-regression-found-during-release).
+
 ## Result and scope
 
 This review hardened the application and release process for version **0.2.1**.
