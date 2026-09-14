@@ -218,3 +218,7 @@ Gatekeeper/quarantine checks are not disabled. Review logs before sharing.
 
 See [macOS updater verification](MACOS_UPDATER.md) for tests, troubleshooting and
 remaining native validation work.
+
+Release and CI workflows resolve the latest maintained Python 3.12 patch rather
+than reusing an older runner-preinstalled patch. Build provenance records the
+resolved interpreter version alongside package versions.
