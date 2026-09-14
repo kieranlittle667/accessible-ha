@@ -368,7 +368,7 @@ class MainFrameTests(unittest.TestCase):
     def test_new_release_opens_update_available_flow(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
         release = Release(
-            "v0.2.2",
+            "v99.0.0",
             "https://example.test/release",
             "notes",
             (ReleaseAsset("accessible-ha-Windows.zip", "https://example.test/app.zip"),),

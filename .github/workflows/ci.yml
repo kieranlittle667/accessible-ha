@@ -34,7 +34,14 @@ jobs:
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: ${{ matrix.python-version }}
+          check-latest: true
           cache: pip
+
+      - name: Prepare static cryptography on Intel Macs
+        if: runner.os == 'macOS' && runner.arch == 'X64'
+        shell: bash
+        run: |
+          OPENSSL_STATIC=1 OPENSSL_DIR="$(brew --prefix openssl@3)" python -m pip install --force-reinstall --no-cache-dir --no-binary cryptography -c requirements-release.txt cryptography
 
       - name: Install package
         run: |
@@ -49,3 +56,11 @@ jobs:
 
       - name: Check high-severity Python security findings
         run: python -m bandit -r src scripts -lll
+
+      - name: Build and smoke test Mac bundle
+        if: runner.os == 'macOS'
+        env:
+          MACOS_CODESIGN_IDENTITY: "-"
+        run: |
+          python scripts/build-macos-app.py
+          python scripts/smoke-build.py dist/macos/accessible-ha.app/Contents/MacOS/accessible-ha

@@ -209,7 +209,7 @@ history** displays the latest notes. The automatic check frequency is in
 **Navigation > Settings**. Automatic checks are silent when the app is current
 or the network is unavailable.
 
-From version 0.2.1, updates require an Ed25519 signature made with the
+From version 0.2.2, updates require an Ed25519 signature made with the
 maintainer's private release key. A public verification key is bundled into the
 app; changing a URL and checksum together cannot authorize a replacement.
 Unsigned, altered, expired, older, or incompatible updates are refused. This

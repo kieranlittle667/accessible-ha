@@ -114,3 +114,22 @@ see [RELEASING.md](RELEASING.md) for distribution, signing and key custody.
   explains independent application restarts and loader environment isolation.
 - [Apple's code-signing guide](https://developer.apple.com/library/archive/documentation/Security/Conceptual/CodeSigningGuide/Procedures/Procedures.html)
   covers bundle signature verification.
+
+## Intel packaging regression found during release
+
+The v0.2.1 Intel release smoke test caught an OpenSSL symbol conflict before
+publication. Cryptography 50.0.1 compiled from source against Homebrew OpenSSL,
+while the frozen app loaded Python's older `libssl.3.dylib`. Version 0.2.2 builds
+Intel cryptography with `OPENSSL_STATIC=1` and an explicit Homebrew OpenSSL path,
+bypassing cached dynamically linked wheels. Both Mac CI jobs now build an
+ad-hoc-signed app and run its packaged demo before merge; release jobs repeat
+the check using the maintainer's signing identity. The failed v0.2.1 tag remains
+an audit record and has no published release.
+
+For local Intel builds, prepare the dependency before building:
+
+```sh
+OPENSSL_STATIC=1 OPENSSL_DIR="$(brew --prefix openssl@3)" python -m pip install --force-reinstall --no-cache-dir --no-binary cryptography -c requirements-release.txt cryptography
+```
+
+This follows [PyCA's static macOS build guidance](https://cryptography.io/en/latest/installation/).
