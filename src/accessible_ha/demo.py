@@ -167,6 +167,11 @@ class DemoEntityController:
             entity.state = "locked"
         elif action == "Unlock":
             entity.state = "unlocked"
+        elif action in {"Open", "Close"}:
+            entity.state = "open" if action == "Open" else "closed"
+            entity.attributes["current_position"] = 100 if action == "Open" else 0
+        elif action == "Stop cover":
+            entity.state = "open" if entity.attributes.get("current_position", 0) else "closed"
         elif action == "Enable":
             entity.state = "on"
         elif action == "Disable":

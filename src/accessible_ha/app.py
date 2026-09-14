@@ -5,13 +5,20 @@ from __future__ import annotations
 
 def main() -> None:
     import argparse
+    import sys
+
+    from accessible_ha.updater import apply_update_from_command_line, cleanup_stale_updaters
+
+    if apply_update_from_command_line(sys.argv[1:]):
+        return
+    cleanup_stale_updaters()
 
     import wx
 
     from accessible_ha.demo import BlankEntityController, DemoEntityController
     from accessible_ha.gui.main_frame import MainFrame
 
-    parser = argparse.ArgumentParser(description="Accessible Home Assistant desktop client")
+    parser = argparse.ArgumentParser(description="accessible-ha desktop client")
     parser.add_argument(
         "--demo",
         action="store_true",
@@ -20,13 +27,16 @@ def main() -> None:
     args = parser.parse_args()
 
     app = wx.App(redirect=False)
-    app.SetAppName("Accessible Home Assistant")
+    # Keep the legacy wx configuration namespace so upgrades retain settings.
+    app.SetAppName("accessible-ha")
     app.SetVendorName("Kieran Little")
     controller = DemoEntityController() if args.demo else BlankEntityController()
     frame = MainFrame(controller)
     frame.Show()
     wx.CallAfter(frame.activate_initial_focus)
-    wx.CallAfter(frame.restore_saved_connection)
+    if not args.demo:
+        wx.CallAfter(frame.restore_saved_connection)
+        wx.CallAfter(frame.start_automatic_update_checks)
     app.MainLoop()
 
 

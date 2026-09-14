@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from accessible_ha.homeassistant.rest_client import HomeAssistantRestClient
+import time
+
+from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError, HomeAssistantRestClient
 from accessible_ha.models import ActivityEntry, Entity, EntityCollection, sort_activity
 
 
@@ -14,13 +16,30 @@ class LiveEntityController:
         self.client = client
         self.entities = EntityCollection([])
         self._activity: list[ActivityEntry] | None = None
+        self._areas: dict[str, str] = {}
+        self._areas_checked_at: float | None = None
+        self.area_error: str | None = None
 
     def refresh(self) -> EntityCollection:
-        self.entities = EntityCollection(self.client.states())
+        entities = self.client.states()
+        if self._areas_checked_at is None or time.monotonic() - self._areas_checked_at >= 60:
+            try:
+                self._areas = self.client.entity_areas()
+                self.area_error = None
+            except HomeAssistantRequestError as error:
+                # Registry access can be restricted; states remain usable.
+                self.area_error = str(error)
+            self._areas_checked_at = time.monotonic()
+        for entity in entities:
+            entity.area = self._areas.get(entity.entity_id, "Unassigned")
+        self.entities = EntityCollection(entities)
         return self.entities
 
     def cached_entities(self) -> EntityCollection:
         return self.entities
+
+    def cached_activity(self) -> list[ActivityEntry]:
+        return list(self._activity or [])
 
     def activity(self) -> list[ActivityEntry]:
         if self._activity is None:
@@ -80,7 +99,10 @@ class LiveEntityController:
             "Activate": (entity.domain, "turn_on", None),
             "Run": ("automation", "trigger", None),
             "Install update": ("update", "install", None),
-            "Press": ("button", "press", None),
+            "Press": (entity.domain, "press", None),
+            "Open": ("cover", "open_cover", None),
+            "Close": ("cover", "close_cover", None),
+            "Stop cover": ("cover", "stop_cover", None),
             "Play": ("media_player", "media_play", None),
             "Pause": ("media_player", "media_pause", None),
             "Stop": ("media_player", "media_stop", None),
@@ -106,7 +128,7 @@ class LiveEntityController:
         if action == "Set position":
             return "cover", "set_cover_position", {"position": round(float(value))}
         if action == "Set value":
-            return "input_number", "set_value", {"value": float(value)}
+            return entity.domain, "set_value", {"value": float(value)}
         if action == "Choose option":
-            return "select", "select_option", {"option": str(value)}
+            return entity.domain, "select_option", {"option": str(value)}
         raise ValueError(f"Unsupported live action: {action}")

@@ -1,44 +1,44 @@
-# Third-Party Notices
+# Third-party notices
 
-This file records notices for third-party components bundled with the Windows
-application. Python packages installed as dependencies retain their own
-licenses and notices in their distributions; this file does not replace those
-licenses.
+accessible-ha packages open-source Python libraries and, in release builds, a
+Python runtime. Their licenses are included with their installed package
+metadata inside the application bundle where supplied by the projects.
 
-## Tolk
+## Prism
 
-`resources/Tolk.dll` is the Tolk dynamic-link library by Davy Kager. This copy
-was obtained from the portable build of
-[Accessible Sensor Readout](https://github.com/OnjLouis/accessible-sensor-readout).
-Tolk is made available under the MIT License:
+[Prism](https://github.com/ethindp/prism), installed from the `prismatoid`
+Python package, provides screen-reader speech and braille integration on
+Windows and macOS. Prism is licensed under the Mozilla Public License 2.0.
+Its package metadata includes the MPL 2.0 text, notices, and applicable
+third-party licence texts in the frozen application.
 
-Copyright (c) 2014-2019, Davy Kager
+## Other principal dependencies
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+- [Home Assistant](https://www.home-assistant.io/) supplies the APIs with
+  which this independent client communicates. Home Assistant is licensed
+  under Apache License 2.0.
+- [wxPython](https://wxpython.org/) provides the native GUI and is distributed
+  under the wxWindows Library Licence.
+- [websocket-client](https://github.com/websocket-client/websocket-client)
+  provides WebSocket transport and is licensed under Apache License 2.0.
+- [keyring](https://github.com/jaraco/keyring) provides operating-system vault
+  integration and is licensed under the MIT License.
+- [PyObjC](https://pyobjc.readthedocs.io/) provides the macOS Cocoa bridge and is
+  licensed under the MIT License.
+- [cryptography](https://cryptography.io/) verifies Ed25519 update signatures.
+  It is dual-licensed under Apache License 2.0 and the BSD 3-Clause License.
+  Its Apache/BSD license files are included in its package metadata inside the
+  app. Binary wheels also bundle OpenSSL.
+- [CFFI](https://cffi.readthedocs.io/) supports native library integration and is
+  licensed under the MIT License.
+- [PyInstaller](https://pyinstaller.org/) creates release bundles and is
+  licensed under GPL 2.0 with an exception permitting distribution of bundled
+  applications.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+This summary is informational. The licence files and package metadata shipped
+with a release are authoritative. A generated dependency inventory can be
+reviewed during the release audit described in `docs/RELEASING.md`.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-## NVDA Controller Client
-
-`resources/nvdaControllerClient64.dll` is distributed for communication with
-NVDA through Tolk. This copy was obtained from the portable build of
-Accessible Sensor Readout. NVDA is copyright NV Access Limited and
-contributors and is distributed under the GNU General Public License version 2
-or later.
-
-Source and licensing information are available from:
-<https://github.com/nvaccess/nvda>
+Home Assistant and associated marks belong to their respective owners.
+accessible-ha is an independent project and is not affiliated with or
+endorsed by the Open Home Foundation or Nabu Casa.

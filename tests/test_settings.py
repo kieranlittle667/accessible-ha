@@ -55,6 +55,17 @@ class ViewSettingsTests(unittest.TestCase):
         dialog.Destroy()
         frame.Destroy()
 
+    def test_dialog_returns_automatic_update_frequency(self) -> None:
+        frame = wx.Frame(None)
+        dialog = SettingsDialog(frame, ["fan"], set(), update_frequency="Daily")
+        self.assertEqual(dialog.update_frequency(), "Daily")
+        dialog.update_frequency_choice.SetSelection(
+            dialog.update_frequency_choice.FindString("Never")
+        )
+        self.assertEqual(dialog.update_frequency(), "Never")
+        dialog.Destroy()
+        frame.Destroy()
+
     def test_custom_hotkey_is_built_from_accessible_lists(self) -> None:
         frame = wx.Frame(None)
         dialog = CustomHotkeyDialog(frame, "Ctrl+Alt+H")

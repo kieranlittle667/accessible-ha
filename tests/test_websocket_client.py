@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 
 from accessible_ha.homeassistant.connection import ConnectionSettings
 from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError
-from accessible_ha.homeassistant.websocket_client import HomeAssistantWebSocketClient
+from accessible_ha.homeassistant.websocket_client import HomeAssistantWebSocketClient, _BoundedWebSocket
 
 
 class WebSocketClientTests(unittest.TestCase):
@@ -23,7 +23,7 @@ class WebSocketClientTests(unittest.TestCase):
             return_value=socket,
         ) as connect:
             result = client.command({"id": 1, "type": "lovelace/config"})
-        connect.assert_called_once_with("wss://ha.example/api/websocket", timeout=30)
+        connect.assert_called_once_with("wss://ha.example/api/websocket", timeout=30, redirect_limit=0, class_=_BoundedWebSocket)
         self.assertEqual(
             json.loads(socket.send.call_args_list[0].args[0]),
             {"type": "auth", "access_token": "vaulted-token"},

@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""Check release provenance before importing any signing credentials."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import tomllib
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--record", type=Path)
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[1]
+    version = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
+    ref = os.environ.get("GITHUB_REF", "")
+    if ref != f"refs/tags/v{version}":
+        raise SystemExit("Release builds require a vMAJOR.MINOR.PATCH tag matching the package version.")
+    subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", "origin/main"], cwd=root, check=True)
+    if args.record:
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+        packages = json.loads(subprocess.check_output(
+            [os.sys.executable, "-m", "pip", "list", "--format=json"], text=True))
+        args.record.write_text(json.dumps({"commit": commit, "tag": ref.removeprefix("refs/tags/"),
+            "system": platform.system(), "architecture": platform.machine(),
+            "python": platform.python_version(), "packages": packages}, indent=2), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

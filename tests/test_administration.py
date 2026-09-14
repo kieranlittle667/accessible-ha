@@ -60,12 +60,12 @@ class AdministrationTests(unittest.TestCase):
         )
         self.assertEqual(live.refresh.call_count, 1)
 
-    def test_live_script_uses_entity_object_id_for_configuration(self) -> None:
+    def test_live_script_uses_registry_id_for_configuration(self) -> None:
         live = DummyLiveController([Entity("script.goodnight", "Goodnight", "off")])
         controller = LiveAdministrationController(live)
         item = controller.items("Scripts")[0]
         controller.configuration(item)
-        live.client.ui_configuration.assert_called_once_with("script", "goodnight")
+        live.client.ui_configuration.assert_called_once_with("script", "original_goodnight")
 
     def test_connected_administration_loads_and_saves_dashboard_json(self) -> None:
         live = DummyLiveController([])
@@ -124,4 +124,6 @@ class DummyLiveController:
             return [{"url_path": "main-home", "title": "Main home"}]
         if command["type"] == "lovelace/config":
             return {"views": [{"title": "Home"}]}
+        if command["type"] == "config/entity_registry/get":
+            return {"unique_id": "original_goodnight"}
         return None

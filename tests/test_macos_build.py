@@ -18,7 +18,7 @@ def load_build_script():
 def test_project_version_reads_pyproject():
     module = load_build_script()
 
-    assert module.project_version(Path(__file__).resolve().parents[1]) == "0.1.8"
+    assert module.project_version(Path(__file__).resolve().parents[1]) == "0.2.1"
 
 
 def test_local_build_uses_the_stable_code_signing_identity_by_default():
@@ -29,7 +29,7 @@ def test_local_build_uses_the_stable_code_signing_identity_by_default():
 
 def test_update_info_plist_sets_app_identity_and_local_network_usage(tmp_path):
     module = load_build_script()
-    app_path = tmp_path / "Accessible Home Assistant.app"
+    app_path = tmp_path / "accessible-ha.app"
     contents_path = app_path / "Contents"
     contents_path.mkdir(parents=True)
     plist_path = contents_path / "Info.plist"
@@ -40,8 +40,8 @@ def test_update_info_plist_sets_app_identity_and_local_network_usage(tmp_path):
 
     with plist_path.open("rb") as file:
         plist = plistlib.load(file)
-    assert plist["CFBundleName"] == "Accessible Home Assistant"
-    assert plist["CFBundleDisplayName"] == "Accessible Home Assistant"
+    assert plist["CFBundleName"] == "accessible-ha"
+    assert plist["CFBundleDisplayName"] == "accessible-ha"
     assert plist["CFBundleIdentifier"] == "com.kieranlittle.accessible-ha"
     assert plist["CFBundleShortVersionString"] == "1.2.3"
     assert plist["CFBundleVersion"] == "1.2.3"

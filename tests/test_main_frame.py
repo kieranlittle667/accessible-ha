@@ -8,6 +8,7 @@ from accessible_ha.gui.main_frame import GLOBAL_HOTKEY_KEY, MainFrame, SAVED_INS
 from accessible_ha.homeassistant.connection import ConnectionSettings
 from accessible_ha.homeassistant.live_controller import LiveEntityController
 from accessible_ha.models import ActivityEntry, Entity
+from accessible_ha.updater import Release, ReleaseAsset
 from tests.wx_test_app import get_wx_app
 
 
@@ -239,6 +240,7 @@ class MainFrameTests(unittest.TestCase):
         client = DummyClient(logbook_entries=[selected, older])
         controller = LiveEntityController(client)
         controller.refresh()
+        controller.activity()
         frame = MainFrame(controller, self.config)
         frame.go_to_view(frame.view_order.index("Logbook"))
         frame.item_list.SetSelection(0)
@@ -340,6 +342,40 @@ class MainFrameTests(unittest.TestCase):
         frame.item_list.Set(["Met Office"])
         frame._select_by_typeahead(frame.item_list, "m", now=1.1)
         self.assertEqual(frame.item_list.GetStringSelection(), "Met Office")
+        frame.Destroy()
+
+    @patch("accessible_ha.gui.main_frame.threading.Thread")
+    def test_manual_update_check_runs_network_work_in_background(self, thread) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        frame.on_check_for_updates(None)
+        self.assertTrue(frame.update_check_in_progress)
+        self.assertEqual(thread.call_args.kwargs["args"], (True,))
+        self.assertTrue(thread.call_args.kwargs["daemon"])
+        self.assertEqual(frame.status_bar.GetStatusText(), "Checking GitHub for updates...")
+        frame.Destroy()
+
+    def test_manual_update_check_reports_current_version(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        release = Release("v0.1.8", "https://example.test", "notes", ())
+        frame.update_check_in_progress = True
+        with patch("accessible_ha.gui.main_frame.wx.MessageBox") as message:
+            frame._complete_update_check([release], None, True)
+        self.assertFalse(frame.update_check_in_progress)
+        self.assertIn("up to date", message.call_args.args[0])
+        self.assertIn("up to date", frame.status_bar.GetStatusText())
+        frame.Destroy()
+
+    def test_new_release_opens_update_available_flow(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        release = Release(
+            "v0.2.2",
+            "https://example.test/release",
+            "notes",
+            (ReleaseAsset("accessible-ha-Windows.zip", "https://example.test/app.zip"),),
+        )
+        with patch.object(frame, "_show_update_available") as show:
+            frame._complete_update_check([release], None, False)
+        show.assert_called_once_with(release, [release])
         frame.Destroy()
 
     def test_primary_action_executes_first_operating_action_without_dialog(self) -> None:
@@ -510,7 +546,10 @@ class MainFrameTests(unittest.TestCase):
         credentials = DummyCredentialStore()
         frame = MainFrame(DemoEntityController(), self.config, credentials)
         client = DummyClient([Entity("light.hall", "Hall light", "on")])
-        with patch("accessible_ha.gui.main_frame.HomeAssistantRestClient", return_value=client):
+        with (
+            patch("accessible_ha.gui.main_frame.HomeAssistantRestClient", return_value=client),
+            patch("accessible_ha.gui.main_frame.wx.CallAfter", side_effect=lambda func, *args: func(*args)),
+        ):
             connected = frame._connect_live(
                 ConnectionSettings.create("https://ha.example"),
                 "saved-in-vault-only",
@@ -602,6 +641,9 @@ class DummyClient:
 
     def states(self):
         return self._states
+
+    def entity_areas(self):
+        return {}
 
     def logbook(self, _timestamp=None):
         return list(self._logbook_entries)

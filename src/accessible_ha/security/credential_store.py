@@ -18,11 +18,18 @@ class CredentialStore:
     filesystem storage path.
     """
 
-    SERVICE_NAME = "Accessible Home Assistant"
+    SERVICE_NAME = "accessible-ha"
+    LEGACY_SERVICE_NAME = "Accessible Home Assistant"
     API_TOKEN_PREFIX = "api-token:"
 
     def _keyring(self):
         try:
+            if platform.system() == "Windows":
+                from keyring.backends.Windows import WinVaultKeyring
+                return WinVaultKeyring()
+            if platform.system() == "Darwin":
+                from keyring.backends.macOS import Keyring
+                return Keyring()
             import keyring
         except ImportError as error:
             raise CredentialStoreUnavailable(
@@ -41,7 +48,7 @@ class CredentialStore:
             raise
         except Exception as error:
             raise CredentialStoreUnavailable(
-                f"Could not save credentials in the operating system vault: {error}"
+                "Could not save credentials in the operating system vault. Check that it is unlocked."
             ) from error
 
     def _get_password(self, service: str, account: str) -> str | None:
@@ -51,7 +58,7 @@ class CredentialStore:
             raise
         except Exception as error:
             raise CredentialStoreUnavailable(
-                f"Could not read credentials from the operating system vault: {error}"
+                "Could not read credentials from the operating system vault. Check that it is unlocked."
             ) from error
 
     def _delete_password(self, service: str, account: str) -> None:
@@ -61,7 +68,7 @@ class CredentialStore:
             raise
         except Exception as error:
             raise CredentialStoreUnavailable(
-                f"Could not delete credentials from the operating system vault: {error}"
+                "Could not delete credentials from the operating system vault. Check that it is unlocked."
             ) from error
 
     def _macos_update_or_set_password(
@@ -107,10 +114,11 @@ class CredentialStore:
         self._set_password(self.SERVICE_NAME, instance_url, refresh_token)
 
     def load_refresh_token(self, instance_url: str) -> str | None:
-        return self._get_password(self.SERVICE_NAME, instance_url)
+        return self._load_and_migrate(instance_url)
 
     def delete_refresh_token(self, instance_url: str) -> None:
         self._delete_password(self.SERVICE_NAME, instance_url)
+        self._delete_legacy_password(instance_url)
 
     def save_api_token(self, instance_url: str, token: str) -> None:
         """Save a manually supplied HA API token in the OS vault, not a file."""
@@ -123,13 +131,28 @@ class CredentialStore:
         )
 
     def load_api_token(self, instance_url: str) -> str | None:
-        return self._get_password(
-            self.SERVICE_NAME,
-            f"{self.API_TOKEN_PREFIX}{instance_url}",
-        )
+        return self._load_and_migrate(f"{self.API_TOKEN_PREFIX}{instance_url}")
 
     def delete_api_token(self, instance_url: str) -> None:
-        self._delete_password(
-            self.SERVICE_NAME,
-            f"{self.API_TOKEN_PREFIX}{instance_url}",
-        )
+        account = f"{self.API_TOKEN_PREFIX}{instance_url}"
+        self._delete_password(self.SERVICE_NAME, account)
+        self._delete_legacy_password(account)
+
+    def _load_and_migrate(self, account: str) -> str | None:
+        value = self._get_password(self.SERVICE_NAME, account)
+        if value is not None:
+            return value
+        value = self._get_password(self.LEGACY_SERVICE_NAME, account)
+        if value is not None:
+            self._set_password(self.SERVICE_NAME, account, value)
+            self._delete_legacy_password(account)
+        return value
+
+    def _delete_legacy_password(self, account: str) -> None:
+        try:
+            if self._get_password(self.LEGACY_SERVICE_NAME, account) is not None:
+                self._delete_password(self.LEGACY_SERVICE_NAME, account)
+        except CredentialStoreUnavailable:
+            # The current credential operation already succeeded. A legacy vault
+            # cleanup failure must not make the user lose access to the new entry.
+            pass

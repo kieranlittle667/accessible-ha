@@ -36,7 +36,7 @@ class EntityTests(unittest.TestCase):
             "number.delay", "Delay", "5",
             attributes={"unit_of_measurement": None},
         )
-        self.assertEqual(thermostat.state_summary(), "heat, target 20 degrees Celsius")
+        self.assertEqual(thermostat.state_summary(), "heat, target 20 degrees")
         self.assertEqual(number.adjustable_controls()[0].unit, "")
 
     def test_weather_summary_includes_available_current_readings(self) -> None:

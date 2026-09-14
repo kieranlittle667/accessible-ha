@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import platform
 import threading
 import time
+import webbrowser
 
 import wx
 
@@ -17,6 +19,17 @@ from accessible_ha.homeassistant.live_controller import LiveEntityController
 from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError, HomeAssistantRestClient
 from accessible_ha.models import ActivityEntry, Entity, EntityCollection, domain_view_label, sort_activity
 from accessible_ha.security.credential_store import CredentialStore, CredentialStoreUnavailable
+from accessible_ha import __version__
+from accessible_ha.updater import (
+    PROJECT_URL,
+    fetch_releases,
+    format_release_notes,
+    latest_release,
+    parse_version,
+    release_asset,
+    start_self_update,
+    update_release_notes,
+)
 
 
 CORE_VIEW_LABELS = (
@@ -33,6 +46,15 @@ SAVED_INSTANCE_URL_KEY = "saved_instance_url"
 SAVED_ALLOW_INSECURE_LOCAL_KEY = "saved_allow_insecure_local"
 GLOBAL_HOTKEY_KEY = "global_hotkey"
 AUTO_REFRESH_INTERVAL_MS = 10_000
+UPDATE_CHECK_FREQUENCY_KEY = "update_check_frequency"
+LAST_UPDATE_CHECK_KEY = "last_update_check_utc"
+UPDATE_CHECK_INTERVALS = {
+    "Hourly": timedelta(hours=1),
+    "Every 6 hours": timedelta(hours=6),
+    "Every 12 hours": timedelta(hours=12),
+    "Daily": timedelta(days=1),
+    "Weekly": timedelta(days=7),
+}
 TYPEAHEAD_RESET_SECONDS = 1.0
 
 
@@ -43,7 +65,7 @@ class MainFrame(wx.Frame):
         config=None,
         credentials=None,
     ) -> None:
-        super().__init__(None, title="Accessible Home Assistant", size=(900, 640))
+        super().__init__(None, title="accessible-ha", size=(900, 640))
         self.controller = controller
         self.administration = DemoAdministrationController()
         self.credentials = credentials or CredentialStore()
@@ -55,12 +77,18 @@ class MainFrame(wx.Frame):
         self.typeahead_target: wx.ListBox | None = None
         self.macos_context_menu = None
         self.items: list[Entity | ActivityEntry] = []
+        # This internal namespace is deliberately retained for settings compatibility.
         self.config = config or wx.Config("Accessible Home Assistant")
         self.global_hotkey_text = self.config.Read(GLOBAL_HOTKEY_KEY, "")
         self.global_hotkey_id = wx.NewIdRef()
         self.global_hotkey_registered = False
         self.hidden_domains = self._load_hidden_domains()
-        self.entity_collection = self.controller.refresh()
+        self.entity_collection = (
+            self.controller.cached_entities() if isinstance(self.controller, LiveEntityController)
+            else self.controller.refresh()
+        )
+        self.action_in_progress = False
+        self.connection_in_progress = False
         self.favourite_entity_ids = self._load_favourite_entities()
         self._apply_favourites()
         self.domain_views: dict[str, str] = {}
@@ -73,11 +101,14 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_CLOSE, self.on_close)
         self.Bind(wx.EVT_ICONIZE, self.on_iconize)
         self.auto_refresh_timer = wx.Timer(self)
+        self.update_check_timer = wx.Timer(self)
+        self.update_check_in_progress = False
         self.auto_refresh_in_progress = False
         self.pending_auto_refresh_view: str | None = None
         self.pending_auto_refresh_manual = False
         self.closing = False
         self.Bind(wx.EVT_TIMER, self.on_auto_refresh_timer, self.auto_refresh_timer)
+        self.Bind(wx.EVT_TIMER, self.on_update_check_timer, self.update_check_timer)
         self.Bind(wx.EVT_HOTKEY, self.on_global_hotkey, id=self.global_hotkey_id)
         self.refresh_views()
         self._update_auto_refresh()
@@ -188,6 +219,18 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_MENU, self.on_administration, administration_centre)
         self.Bind(wx.EVT_MENU, self.on_developer_tools, developer_tools)
         bar.Append(administration, "Ad&ministration")
+
+        help_menu = wx.Menu()
+        check_updates = help_menu.Append(-1, "Check for &updates...")
+        version_history = help_menu.Append(-1, "&Version history...")
+        help_menu.AppendSeparator()
+        project_page = help_menu.Append(-1, "accessible-ha on &GitHub")
+        about = help_menu.Append(wx.ID_ABOUT, "&About accessible-ha")
+        self.Bind(wx.EVT_MENU, self.on_check_for_updates, check_updates)
+        self.Bind(wx.EVT_MENU, self.on_version_history, version_history)
+        self.Bind(wx.EVT_MENU, lambda _event: webbrowser.open(PROJECT_URL), project_page)
+        self.Bind(wx.EVT_MENU, self.on_about, about)
+        bar.Append(help_menu, "&Help")
         self.SetMenuBar(bar)
         self.update_action_menu()
 
@@ -410,7 +453,10 @@ class MainFrame(wx.Frame):
             self.items = entities.in_domains(self.domain_views[view])
         else:
             try:
-                self.items = sort_activity(self.controller.activity())
+                self.items = sort_activity(
+                    self.controller.cached_activity() if isinstance(self.controller, LiveEntityController)
+                    else self.controller.activity()
+                )
             except HomeAssistantRequestError as error:
                 self.items = []
                 self.status_bar.SetStatusText(str(error))
@@ -760,19 +806,40 @@ class MainFrame(wx.Frame):
             self.item_list.SetFocus()
             return
         else:
+            if isinstance(self.controller, LiveEntityController):
+                if self.action_in_progress:
+                    self.status_bar.SetStatusText("An action is still in progress.")
+                    return
+                self.action_in_progress = True
+                self.status_bar.SetStatusText(f"Sending {action.lower()} to {entity.name}...")
+                threading.Thread(target=self._perform_live_action,
+                                 args=(self.controller, entity, action, value), daemon=True).start()
+                return
             try:
                 result = self.controller.perform_action(entity, action, value)
-                if isinstance(self.controller, LiveEntityController):
-                    self.entity_collection = self.controller.refresh()
-                    self.rebuild_view_list(self.current_view())
                 self.refresh_views()
                 self.status_bar.SetStatusText(result)
-            except HomeAssistantRequestError as error:
+            except (HomeAssistantRequestError, ValueError) as error:
                 result = str(error)
                 self.status_bar.SetStatusText(result)
         self.item_list.SetFocus()
         if result:
             self.announce_after_focus(result)
+
+    def _perform_live_action(self, controller, entity, action, value) -> None:
+        try:
+            message = controller.perform_action(entity, action, value)
+        except Exception as error:
+            message = f"Action failed: {error}"
+        wx.CallAfter(self._complete_live_action, controller, message)
+
+    def _complete_live_action(self, controller, message: str) -> None:
+        if self.closing or controller is not self.controller:
+            return
+        self.action_in_progress = False
+        self.status_bar.SetStatusText(message)
+        self.announce_after_focus(message)
+        self._request_auto_refresh(queue_if_busy=True)
 
     def confirm_update(self, entity: Entity) -> bool:
         dialog = wx.MessageDialog(
@@ -844,7 +911,7 @@ class MainFrame(wx.Frame):
         if self.auto_refresh_in_progress:
             if queue_if_busy or manual:
                 self.pending_auto_refresh_view = view
-                self.pending_auto_refresh_manual = manual
+                self.pending_auto_refresh_manual = self.pending_auto_refresh_manual or manual
             if manual:
                 self.status_bar.SetStatusText(f"Refresh queued for {view}.")
             return
@@ -887,13 +954,13 @@ class MainFrame(wx.Frame):
         refreshed_view: str = "Logbook",
         manual: bool = False,
     ) -> None:
+        if self.closing or controller is not self.controller:
+            return
         self.auto_refresh_in_progress = False
         pending_view = self.pending_auto_refresh_view
         pending_manual = self.pending_auto_refresh_manual
         self.pending_auto_refresh_view = None
         self.pending_auto_refresh_manual = False
-        if self.closing or controller is not self.controller:
-            return
         if error_message:
             self.status_bar.SetStatusText(error_message)
         elif self.current_view() == refreshed_view:
@@ -922,13 +989,21 @@ class MainFrame(wx.Frame):
         from accessible_ha.gui.settings import SettingsDialog
 
         domains = self.entity_collection.domains()
-        dialog = SettingsDialog(self, domains, self.hidden_domains, self.global_hotkey_text)
+        dialog = SettingsDialog(
+            self,
+            domains,
+            self.hidden_domains,
+            self.global_hotkey_text,
+            self.config.Read(UPDATE_CHECK_FREQUENCY_KEY, "Startup"),
+        )
         if dialog.ShowModal() == wx.ID_OK:
             self.hidden_domains = dialog.hidden_domains()
             self._save_hidden_domains()
             self.global_hotkey_text = dialog.hotkey()
             self.config.Write(GLOBAL_HOTKEY_KEY, self.global_hotkey_text)
+            self.config.Write(UPDATE_CHECK_FREQUENCY_KEY, dialog.update_frequency())
             self.config.Flush()
+            self.start_automatic_update_checks()
             self.rebuild_view_list(self.current_view())
             self.refresh_views()
             self.status_bar.SetStatusText(f"Settings saved. {self._apply_global_hotkey(self.global_hotkey_text)}")
@@ -942,25 +1017,26 @@ class MainFrame(wx.Frame):
             token = entered_token or self.credentials.load_api_token(settings.base_url)
             if not token:
                 message = "No API token entered or stored for this Home Assistant address."
-                self.status_bar.SetStatusText(message)
-                if announce:
-                    self.announce_after_focus(message)
+                wx.CallAfter(self._connection_failed, message, announce)
                 return False
             live_controller = LiveEntityController(HomeAssistantRestClient(settings, token))
-            wx.BeginBusyCursor()
+            collection = live_controller.refresh()
             try:
-                collection = live_controller.refresh()
-            finally:
-                wx.EndBusyCursor()
+                live_controller.activity()
+            except HomeAssistantRequestError:
+                # Logbook is optional; the next timer refresh reports its status.
+                pass
             if entered_token:
                 self.credentials.save_api_token(settings.base_url, entered_token)
-            self._finish_live_connection(settings, live_controller, collection, announce)
+            wx.CallAfter(self._finish_live_connection, settings, live_controller, collection, announce)
             return True
-        except CredentialStoreUnavailable as error:
-            self._set_connection_status(str(error), announce)
-        except HomeAssistantRequestError as error:
-            self._set_connection_status(str(error), announce)
+        except Exception as error:
+            wx.CallAfter(self._connection_failed, str(error), announce)
         return False
+
+    def _connection_failed(self, message: str, announce: bool) -> None:
+        self.connection_in_progress = False
+        self._set_connection_status(message, announce)
 
     def _finish_live_connection(
         self,
@@ -972,6 +1048,11 @@ class MainFrame(wx.Frame):
         if self.closing:
             return
         self._save_connection_location(settings)
+        self.connection_in_progress = False
+        self.action_in_progress = False
+        self.auto_refresh_in_progress = False
+        self.pending_auto_refresh_view = None
+        self.pending_auto_refresh_manual = False
         self.controller = live_controller
         self.entity_collection = collection
         self._apply_favourites()
@@ -993,6 +1074,7 @@ class MainFrame(wx.Frame):
         settings = self._saved_connection_settings()
         if settings is None:
             return
+        self.connection_in_progress = True
         threading.Thread(
             target=self._restore_saved_connection_worker,
             args=(settings,),
@@ -1000,34 +1082,21 @@ class MainFrame(wx.Frame):
         ).start()
 
     def _restore_saved_connection_worker(self, settings: ConnectionSettings) -> None:
-        try:
-            token = self.credentials.load_api_token(settings.base_url)
-            if not token:
-                wx.CallAfter(
-                    self._set_connection_status,
-                    "No saved Home Assistant token found.",
-                    False,
-                )
-                return
-            live_controller = LiveEntityController(HomeAssistantRestClient(settings, token))
-            collection = live_controller.refresh()
-            wx.CallAfter(
-                self._finish_live_connection,
-                settings,
-                live_controller,
-                collection,
-                False,
-            )
-        except (CredentialStoreUnavailable, HomeAssistantRequestError) as error:
-            wx.CallAfter(self._set_connection_status, str(error), False)
+        self._connect_live(settings, announce=False)
 
     def on_connect(self, _event: wx.CommandEvent) -> None:
         from accessible_ha.gui.dialogs import ConnectionDialog
 
+        if self.connection_in_progress:
+            self._set_connection_status("A connection attempt is still in progress.", True)
+            return
         saved = self.config.Read(SAVED_INSTANCE_URL_KEY, "https://homeassistant.local:8123")
         dialog = ConnectionDialog(self, saved)
         if dialog.ShowModal() == wx.ID_OK:
-            self._connect_live(dialog.settings(), dialog.access_token())
+            settings, token = dialog.settings(), dialog.access_token()
+            self.connection_in_progress = True
+            self._set_connection_status("Connecting to Home Assistant...", False)
+            threading.Thread(target=self._connect_live, args=(settings, token), daemon=True).start()
         dialog.Destroy()
 
     def on_administration(self, _event: wx.CommandEvent) -> None:
@@ -1068,18 +1137,176 @@ class MainFrame(wx.Frame):
         dialog = DeveloperToolsDialog(self, self.controller.client)
         dialog.ShowModal()
         dialog.Destroy()
-        try:
-            self.entity_collection = self.controller.refresh()
-            self._apply_favourites()
-            self.rebuild_view_list(self.current_view())
-            self.refresh_views()
-        except HomeAssistantRequestError as error:
-            self.status_bar.SetStatusText(str(error))
+        self._request_auto_refresh(queue_if_busy=True)
         self.item_list.SetFocus()
+
+    def start_automatic_update_checks(self) -> None:
+        """Schedule the same silent-unless-available checks used by the reference apps."""
+        self.update_check_timer.Stop()
+        frequency = self.config.Read(UPDATE_CHECK_FREQUENCY_KEY, "Startup")
+        if frequency == "Never":
+            return
+        interval = UPDATE_CHECK_INTERVALS.get(frequency)
+        if interval is not None:
+            self.update_check_timer.Start(max(60_000, int(interval.total_seconds() * 1000)))
+            if not self._automatic_update_check_is_due(interval):
+                return
+        self._begin_update_check(manual=False)
+
+    def _automatic_update_check_is_due(self, interval: timedelta) -> bool:
+        saved = self.config.Read(LAST_UPDATE_CHECK_KEY, "")
+        try:
+            last = datetime.fromisoformat(saved).astimezone(timezone.utc)
+        except (TypeError, ValueError):
+            return True
+        return datetime.now(timezone.utc) - last >= interval
+
+    def on_update_check_timer(self, _event: wx.TimerEvent | None) -> None:
+        self._begin_update_check(manual=False)
+
+    def on_check_for_updates(self, _event: wx.CommandEvent | None) -> None:
+        self._begin_update_check(manual=True)
+
+    def _begin_update_check(self, manual: bool) -> None:
+        if self.update_check_in_progress or self.closing:
+            if manual:
+                self.status_bar.SetStatusText("An update check is already running.")
+            return
+        self.update_check_in_progress = True
+        if manual:
+            self.status_bar.SetStatusText("Checking GitHub for updates...")
+        threading.Thread(target=self._update_check_worker, args=(manual,), daemon=True).start()
+
+    def _update_check_worker(self, manual: bool) -> None:
+        releases = None
+        error = None
+        try:
+            releases = fetch_releases()
+        except Exception as caught:
+            error = caught
+        wx.CallAfter(self._complete_update_check, releases, error, manual)
+
+    def _complete_update_check(self, releases, error: Exception | None, manual: bool) -> None:
+        self.update_check_in_progress = False
+        if self.closing:
+            return
+        self.config.Write(LAST_UPDATE_CHECK_KEY, datetime.now(timezone.utc).isoformat())
+        self.config.Flush()
+        if error is not None:
+            if manual:
+                wx.MessageBox(
+                    f"Could not check for updates. GitHub releases may be unavailable, or the network request failed.\n\n{error}",
+                    "Check for updates",
+                    wx.OK | wx.ICON_INFORMATION,
+                    self,
+                )
+                self.status_bar.SetStatusText("Could not check for updates.")
+            return
+        release = latest_release(releases or [])
+        current = parse_version(__version__)
+        remote = parse_version(release.version_text) if release else None
+        if release is None or current is None or remote is None:
+            if manual:
+                wx.MessageBox(
+                    "Could not read the latest accessible-ha release version.",
+                    "Check for updates",
+                    wx.OK | wx.ICON_INFORMATION,
+                    self,
+                )
+            return
+        if remote <= current:
+            message = f"accessible-ha is up to date. Current version: {__version__}."
+            self.status_bar.SetStatusText(message)
+            if manual:
+                wx.MessageBox(message, "Check for updates", wx.OK | wx.ICON_INFORMATION, self)
+            return
+        self._show_update_available(release, releases or [])
+
+    def _show_update_available(self, release, releases) -> None:
+        from accessible_ha.gui.updates import UpdateAvailableDialog
+
+        dialog = UpdateAvailableDialog(self, release, update_release_notes(releases))
+        result = dialog.ShowModal()
+        install_id = int(dialog.install_id)
+        dialog.Destroy()
+        if result != install_id:
+            return
+        if release_asset(release) is None:
+            wx.MessageBox(
+                "This release does not include an update package for this operating system. Open the release page to download it manually.",
+                "Update package unavailable",
+                wx.OK | wx.ICON_INFORMATION,
+                self,
+            )
+            return
+        confirmation = wx.MessageDialog(
+            self,
+            "accessible-ha will verify the release signature, close, download and verify the package, replace its application files, and restart. Your settings and saved credentials will be kept.\n\nDo you want to continue?",
+            "Download and install",
+            wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
+        )
+        confirmed = confirmation.ShowModal() == wx.ID_YES
+        confirmation.Destroy()
+        if not confirmed:
+            return
+        try:
+            from accessible_ha.gui.network_task import run_network_task
+            if not run_network_task(self, lambda: start_self_update(release), "Verifying the signed update and preparing the updater..."):
+                raise RuntimeError("Automatic installation is available only in the packaged Windows or macOS app.")
+        except Exception as error:
+            wx.MessageBox(str(error), "Could not start updater", wx.OK | wx.ICON_ERROR, self)
+            return
+        self.Close()
+
+    def on_version_history(self, _event: wx.CommandEvent | None) -> None:
+        if self.update_check_in_progress:
+            self.status_bar.SetStatusText("An update check is already running.")
+            return
+        self.update_check_in_progress = True
+        self.status_bar.SetStatusText("Loading version history from GitHub...")
+        threading.Thread(target=self._version_history_worker, daemon=True).start()
+
+    def _version_history_worker(self) -> None:
+        try:
+            releases = fetch_releases()
+            error = None
+        except Exception as caught:
+            releases = None
+            error = caught
+        wx.CallAfter(self._complete_version_history, releases, error)
+
+    def _complete_version_history(self, releases, error: Exception | None) -> None:
+        self.update_check_in_progress = False
+        if self.closing:
+            return
+        release = latest_release(releases or []) if error is None else None
+        if error is not None or release is None:
+            wx.MessageBox(
+                f"Could not load version history.\n\n{error or 'No versioned release was found.'}",
+                "Version history",
+                wx.OK | wx.ICON_INFORMATION,
+                self,
+            )
+            return
+        from accessible_ha.gui.updates import VersionHistoryDialog
+
+        dialog = VersionHistoryDialog(self, release, format_release_notes(release.notes))
+        dialog.ShowModal()
+        dialog.Destroy()
+        self.status_bar.SetStatusText(f"Latest release: {release.version_text}.")
+
+    def on_about(self, _event: wx.CommandEvent | None) -> None:
+        wx.MessageBox(
+            f"accessible-ha {__version__}\n\nA screen-reader-first native desktop client for Home Assistant.",
+            "About accessible-ha",
+            wx.OK | wx.ICON_INFORMATION,
+            self,
+        )
 
     def on_close(self, event: wx.CloseEvent) -> None:
         self.closing = True
         self.auto_refresh_timer.Stop()
+        self.update_check_timer.Stop()
         if self.global_hotkey_registered:
             self.UnregisterHotKey(self.global_hotkey_id)
             self.global_hotkey_registered = False

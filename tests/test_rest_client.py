@@ -19,7 +19,7 @@ class _Response:
     def __exit__(self, *_args) -> None:
         return None
 
-    def read(self) -> bytes:
+    def read(self, limit=-1) -> bytes:
         return json.dumps(self.payload).encode("utf-8")
 
 

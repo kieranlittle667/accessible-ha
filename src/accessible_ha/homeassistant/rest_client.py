@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+from http.client import HTTPException
 from urllib.parse import quote
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from accessible_ha.homeassistant.connection import ConnectionSettings
 from accessible_ha.models import ActivityEntry, Entity
@@ -16,6 +17,17 @@ class HomeAssistantRequestError(RuntimeError):
     pass
 
 
+class _NoAuthenticatedRedirects(HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        raise HomeAssistantRequestError(
+            "Home Assistant redirected the request. Enter its direct base address; "
+            "the access token was not forwarded."
+        )
+
+
+urlopen = build_opener(_NoAuthenticatedRedirects()).open
+
+
 class HomeAssistantRestClient:
     def __init__(self, connection: ConnectionSettings, access_token: str) -> None:
         self.connection = connection
@@ -23,14 +35,21 @@ class HomeAssistantRestClient:
 
     def states(self) -> list[Entity]:
         data = self._request("GET", "/api/states")
-        if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+        if not isinstance(data, list) or not all(
+            isinstance(item, dict)
+            and isinstance(item.get("entity_id"), str)
+            and "." in item["entity_id"]
+            and isinstance(item.get("state"), str)
+            and isinstance(item.get("attributes", {}), dict)
+            for item in data
+        ):
             raise HomeAssistantRequestError(
                 "Home Assistant returned an invalid entity list."
             )
         return [
             Entity(
                 entity_id=item["entity_id"],
-                name=item.get("attributes", {}).get("friendly_name", item["entity_id"]),
+                name=str(item.get("attributes", {}).get("friendly_name") or item["entity_id"]),
                 state=item["state"],
                 attributes=item.get("attributes", {}),
             )
@@ -41,7 +60,39 @@ class HomeAssistantRestClient:
         return self._request("GET", "/api/")
 
     def services(self) -> list[dict[str, object]]:
-        return self._request("GET", "/api/services")
+        data = self._request("GET", "/api/services")
+        if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+            raise HomeAssistantRequestError("Home Assistant returned an invalid service list.")
+        return data
+
+    def entity_areas(self) -> dict[str, str]:
+        """Resolve explicit entity areas first, then inherited device areas."""
+        from accessible_ha.homeassistant.websocket_client import HomeAssistantWebSocketClient
+
+        areas, devices, entities = HomeAssistantWebSocketClient(
+            self.connection, self._access_token
+        ).commands([
+            {"id": 1, "type": "config/area_registry/list"},
+            {"id": 2, "type": "config/device_registry/list"},
+            {"id": 3, "type": "config/entity_registry/list"},
+        ])
+        if not all(isinstance(rows, list) for rows in (areas, devices, entities)):
+            raise HomeAssistantRequestError("Home Assistant returned invalid area registries.")
+        area_names = {row["area_id"]: row["name"] for row in areas
+                      if isinstance(row, dict) and isinstance(row.get("area_id"), str)
+                      and isinstance(row.get("name"), str)}
+        device_areas = {row["id"]: row.get("area_id") for row in devices
+                        if isinstance(row, dict) and isinstance(row.get("id"), str)}
+        result = {}
+        for row in entities:
+            if not isinstance(row, dict) or not isinstance(row.get("entity_id"), str):
+                continue
+            device_id = row.get("device_id")
+            inherited = device_areas.get(device_id) if isinstance(device_id, str) else None
+            area_id = row.get("area_id") or inherited
+            if isinstance(area_id, str) and area_id in area_names:
+                result[row["entity_id"]] = area_names[area_id]
+        return result
 
     def action_descriptions(self) -> dict[str, object]:
         data = self.websocket_command(get_services(1))
@@ -79,10 +130,10 @@ class HomeAssistantRestClient:
         return [
             ActivityEntry(
                 when=str(item.get("when", "")),
-                name=str(item.get("name", item.get("entity_id", "Activity"))),
+                name=str(item.get("name") or item.get("entity_id") or "Activity"),
                 message=_logbook_message(item),
-                entity_id=str(item.get("entity_id", "")),
-                domain=str(item.get("domain", "")),
+                entity_id=str(item.get("entity_id") or ""),
+                domain=str(item.get("domain") or ""),
                 raw=item,
             )
             for item in data
@@ -100,16 +151,18 @@ class HomeAssistantRestClient:
             payload.update(service_data)
         return self._request(
             "POST",
-            f"/api/services/{domain}/{service}",
+            f"/api/services/{quote(domain, safe='')}/{quote(service, safe='')}",
             payload,
         )
 
     def call_developer_action(
-        self, domain: str, action: str, data: dict[str, object] | None = None
+        self, domain: str, action: str, data: dict[str, object] | None = None,
+        *, return_response: bool = False,
     ) -> object:
         return self._request(
             "POST",
-            f"/api/services/{quote(domain, safe='')}/{quote(action, safe='')}",
+            f"/api/services/{quote(domain, safe='')}/{quote(action, safe='')}"
+            + ("?return_response" if return_response else ""),
             data or {},
         )
 
@@ -128,10 +181,13 @@ class HomeAssistantRestClient:
         )
 
     def ui_configuration(self, kind: str, config_id: str) -> dict[str, object]:
-        return self._request(
+        data = self._request(
             "GET",
             f"/api/config/{quote(kind, safe='')}/config/{quote(config_id, safe='')}",
         )
+        if not isinstance(data, dict):
+            raise HomeAssistantRequestError("Home Assistant returned invalid UI configuration.")
+        return data
 
     def save_ui_configuration(
         self, kind: str, config_id: str, configuration: dict[str, object]
@@ -160,7 +216,10 @@ class HomeAssistantRestClient:
         )
         try:
             with urlopen(request, timeout=30) as response:
-                return json.loads(response.read().decode("utf-8"))
+                raw = response.read(32 * 1024 * 1024 + 1)
+                if len(raw) > 32 * 1024 * 1024:
+                    raise HomeAssistantRequestError("Home Assistant returned an oversized REST response.")
+                return json.loads(raw.decode("utf-8"))
         except HTTPError as error:
             if error.code == 401:
                 raise HomeAssistantRequestError(
@@ -173,14 +232,18 @@ class HomeAssistantRestClient:
             raise HomeAssistantRequestError(
                 f"Could not connect to Home Assistant: {error.reason}."
             ) from error
+        except (OSError, HTTPException) as error:
+            raise HomeAssistantRequestError(
+                f"The Home Assistant connection failed: {error}."
+            ) from error
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
             raise HomeAssistantRequestError(
                 "Home Assistant returned a response that was not valid JSON."
             ) from error
 
 def _logbook_message(item: dict[str, object]) -> str:
-    message = str(item.get("message", "")).strip()
-    state = str(item.get("state", "")).strip()
+    message = str(item.get("message") or "").strip()
+    state = str(item.get("state") or "").strip()
     if state:
         return state
     if message:

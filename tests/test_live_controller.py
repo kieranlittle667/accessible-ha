@@ -11,6 +11,7 @@ from accessible_ha.models import ActivityEntry, Entity
 class LiveEntityControllerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.client = Mock()
+        self.client.entity_areas.return_value = {}
         self.controller = LiveEntityController(self.client)
 
     def test_refresh_loads_live_entities(self) -> None:
