@@ -1,29 +1,50 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=84.0.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "accessible-homeassistant"
-version = "0.1.8"
+name = "accessible-ha"
+version = "0.2.1"
 description = "A screen-reader-first native desktop client for Home Assistant."
 readme = "README.md"
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Kieran Little" }]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Win32 (MS Windows)",
+    "Environment :: MacOS X",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Home Automation",
+]
 dependencies = [
-    "keyring>=25.0",
-    "pyobjc-framework-Cocoa>=11.0; sys_platform == 'darwin'",
-    "prismatoid>=0.12; sys_platform == 'darwin'",
-    "websocket-client>=1.8",
-    "wxPython>=4.2.2",
+    "cryptography>=50.0.1",
+    "keyring>=25.7.0",
+    "pyobjc-framework-Cocoa>=12.2.2; sys_platform == 'darwin'",
+    "prismatoid>=0.18.2",
+    "websocket-client>=1.9.2",
+    "wxPython>=4.3.1",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.0",
-    "pyinstaller>=6.0",
+    "pytest>=9.1.1",
+    "pyinstaller>=6.22.3",
 ]
+
+audit = ["bandit>=1.9.4", "pip-audit>=2.10.1"]
 
 [project.scripts]
 accessible-ha = "accessible_ha.app:main"
+
+[project.urls]
+Homepage = "https://github.com/kieranlittle667/accessible-ha"
+Issues = "https://github.com/kieranlittle667/accessible-ha/issues"
+Changelog = "https://github.com/kieranlittle667/accessible-ha/releases"
 
 [tool.setuptools.packages.find]
 where = ["src"]

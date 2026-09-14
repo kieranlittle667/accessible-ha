@@ -9,6 +9,7 @@ from accessible_ha.models import domain_view_label
 
 HOTKEY_DISABLED_LABEL = "Disabled, no global shortcut"
 HOTKEY_PRESETS = ("Ctrl+Alt+H", "Ctrl+Shift+H", "Ctrl+Alt+A", "Ctrl+Shift+F12")
+UPDATE_CHECK_FREQUENCIES = ("Startup", "Hourly", "Every 6 hours", "Every 12 hours", "Daily", "Weekly", "Never")
 CUSTOM_MODIFIERS = ("Ctrl", "Alt", "Shift")
 CUSTOM_KEYS = tuple("ABCDEFGHIJKLMNOPQRSTUVWXYZ") + tuple("0123456789") + tuple(
     f"F{number}" for number in range(1, 13)
@@ -165,9 +166,14 @@ class CustomHotkeyDialog(wx.Dialog):
 
 class SettingsDialog(wx.Dialog):
     def __init__(
-        self, parent: wx.Window, domains: list[str], hidden_domains: set[str], global_hotkey: str = ""
+        self,
+        parent: wx.Window,
+        domains: list[str],
+        hidden_domains: set[str],
+        global_hotkey: str = "",
+        update_frequency: str = "Startup",
     ) -> None:
-        super().__init__(parent, title="Settings", size=(580, 600))
+        super().__init__(parent, title="Settings", size=(620, 680))
         self.domains = domains
         self._hidden_domains = set(hidden_domains)
         sizer = wx.BoxSizer(wx.VERTICAL)
@@ -195,7 +201,7 @@ class SettingsDialog(wx.Dialog):
             wx.StaticText(
                 self,
                 label=(
-                    "Global shortcut to show and focus Accessible Home Assistant. "
+                    "Global shortcut to show and focus accessible-ha. "
                     "Choose a preset, select Disabled, or use Set custom shortcut."
                 ),
             ),
@@ -214,6 +220,17 @@ class SettingsDialog(wx.Dialog):
         sizer.Add(self.hotkey_list, 0, wx.ALL | wx.EXPAND, 10)
         self.custom_hotkey_button = wx.Button(self, label="Set &custom shortcut...")
         sizer.Add(self.custom_hotkey_button, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        sizer.Add(
+            wx.StaticText(self, label="Automatically check GitHub for app &updates:"),
+            0,
+            wx.LEFT | wx.RIGHT | wx.TOP,
+            10,
+        )
+        self.update_frequency_choice = wx.Choice(self, choices=list(UPDATE_CHECK_FREQUENCIES))
+        self.update_frequency_choice.SetName("Automatic update check frequency")
+        selection = self.update_frequency_choice.FindString(update_frequency)
+        self.update_frequency_choice.SetSelection(selection if selection != wx.NOT_FOUND else 0)
+        sizer.Add(self.update_frequency_choice, 0, wx.ALL | wx.EXPAND, 10)
         buttons = self.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL)
         sizer.Add(buttons, 0, wx.ALL | wx.ALIGN_RIGHT, 10)
         self.SetSizer(sizer)
@@ -279,6 +296,9 @@ class SettingsDialog(wx.Dialog):
     def hotkey(self) -> str:
         selected = self.hotkey_list.GetStringSelection()
         return "" if selected == HOTKEY_DISABLED_LABEL else selected
+
+    def update_frequency(self) -> str:
+        return self.update_frequency_choice.GetStringSelection() or "Startup"
 
 
 ViewSettingsDialog = SettingsDialog

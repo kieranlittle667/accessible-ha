@@ -14,7 +14,7 @@ class CredentialStoreTests(unittest.TestCase):
         with patch.object(store, "_keyring", return_value=backend):
             store.save_refresh_token("https://ha.example", "secret-refresh-token")
         backend.set_password.assert_called_once_with(
-            "Accessible Home Assistant",
+            "accessible-ha",
             "https://ha.example",
             "secret-refresh-token",
         )
@@ -25,7 +25,7 @@ class CredentialStoreTests(unittest.TestCase):
         with patch.object(store, "_keyring", return_value=backend):
             store.save_api_token("https://ha.example", "manual-api-token")
         backend.set_password.assert_called_once_with(
-            "Accessible Home Assistant",
+            "accessible-ha",
             "api-token:https://ha.example",
             "manual-api-token",
         )
@@ -40,7 +40,7 @@ class CredentialStoreTests(unittest.TestCase):
         ):
             store.save_api_token("https://ha.example", "manual-api-token")
         native_set.assert_called_once_with(
-            "Accessible Home Assistant",
+            "accessible-ha",
             "api-token:https://ha.example",
             "manual-api-token",
         )
@@ -56,7 +56,7 @@ class CredentialStoreTests(unittest.TestCase):
         ):
             store.save_api_token("https://ha.example", "manual-api-token")
         backend.set_password.assert_called_once_with(
-            "Accessible Home Assistant",
+            "accessible-ha",
             "api-token:https://ha.example",
             "manual-api-token",
         )
@@ -64,6 +64,19 @@ class CredentialStoreTests(unittest.TestCase):
     def test_credential_store_has_no_filesystem_path(self) -> None:
         store = CredentialStore()
         self.assertFalse(hasattr(store, "storage_path"))
+
+    def test_legacy_token_is_migrated_to_new_service_name(self) -> None:
+        backend = Mock()
+        backend.get_password.side_effect = [None, "legacy-token", "legacy-token"]
+        store = CredentialStore()
+        with patch.object(store, "_keyring", return_value=backend):
+            self.assertEqual(store.load_refresh_token("https://ha.example"), "legacy-token")
+        backend.set_password.assert_called_once_with(
+            "accessible-ha", "https://ha.example", "legacy-token"
+        )
+        backend.delete_password.assert_called_once_with(
+            "Accessible Home Assistant", "https://ha.example"
+        )
 
     def test_backend_read_failure_has_a_user_facing_error(self) -> None:
         backend = Mock()

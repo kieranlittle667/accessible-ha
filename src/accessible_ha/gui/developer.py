@@ -7,6 +7,7 @@ import json
 import wx
 
 from accessible_ha.gui.dialogs import AccessibleDialog
+from accessible_ha.gui.network_task import run_network_task
 from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError, HomeAssistantRestClient
 from accessible_ha.models import Entity
 
@@ -107,8 +108,10 @@ class ActionRunnerDialog(AccessibleDialog):
 
     def load_actions(self) -> None:
         try:
-            descriptions = self.client.action_descriptions()
-            self.entities = self.client.states()
+            descriptions, self.entities = run_network_task(
+                self, lambda: (self.client.action_descriptions(), self.client.states()),
+                "Loading actions and targets...",
+            )
         except HomeAssistantRequestError as error:
             self.status.SetLabel(str(error))
             return
@@ -140,9 +143,8 @@ class ActionRunnerDialog(AccessibleDialog):
         if target_domains is None:
             self.target_entities = []
         else:
-            domains = target_domains or {domain}
             self.target_entities = [
-                entity for entity in self.entities if entity.domain in domains
+                entity for entity in self.entities if not target_domains or entity.domain in target_domains
             ]
         self.target_list.Set(
             ["No target", *(entity.spoken_label() for entity in self.target_entities)]
@@ -176,7 +178,7 @@ class ActionRunnerDialog(AccessibleDialog):
             self.status.SetLabel("Choose an action.")
             self.action_list.SetFocus()
             return
-        domain, action, _details = selected
+        domain, action, details = selected
         data = _json_object(self.data, self.status)
         if data is None:
             return
@@ -188,7 +190,26 @@ class ActionRunnerDialog(AccessibleDialog):
             if value:
                 data[name] = _field_value(value)
         try:
-            self.client.call_developer_action(domain, action, data)
+            response_spec = details.get("response")
+            if isinstance(response_spec, dict):
+                result = run_network_task(self, lambda: self.client.call_developer_action(
+                    domain, action, data, return_response=True), "Running action...")
+                dialog = wx.Dialog(self, title="Action response", size=(700, 500))
+                sizer = wx.BoxSizer(wx.VERTICAL)
+                output = wx.TextCtrl(dialog, value=json.dumps(result, indent=2, ensure_ascii=False),
+                                     style=wx.TE_MULTILINE | wx.TE_READONLY)
+                output.SetName("Action response")
+                sizer.Add(output, 1, wx.ALL | wx.EXPAND, 10)
+                sizer.Add(dialog.CreateStdDialogButtonSizer(wx.OK), 0, wx.ALL | wx.ALIGN_RIGHT, 10)
+                dialog.SetSizer(sizer)
+                output.SetFocus()
+                try:
+                    dialog.ShowModal()
+                finally:
+                    dialog.Destroy()
+            else:
+                run_network_task(self, lambda: self.client.call_developer_action(domain, action, data),
+                                 "Running action...")
         except HomeAssistantRequestError as error:
             self.status.SetLabel(str(error))
             return
@@ -253,7 +274,8 @@ class StatesDialog(wx.Dialog):
 
     def refresh_entities(self) -> None:
         try:
-            self.all_entities = sorted(self.client.states(), key=lambda entity: entity.name.casefold())
+            self.all_entities = sorted(run_network_task(self, self.client.states),
+                                       key=lambda entity: entity.name.casefold())
         except HomeAssistantRequestError as error:
             self.status.SetLabel(str(error))
             return
@@ -328,7 +350,9 @@ class RepresentedStateEditorDialog(AccessibleDialog):
         if attributes is None:
             return
         try:
-            self.client.set_state(self.entity.entity_id, self.state.GetValue().strip(), attributes)
+            state = self.state.GetValue().strip()
+            run_network_task(self, lambda: self.client.set_state(self.entity.entity_id, state, attributes),
+                             "Setting represented state...")
         except HomeAssistantRequestError as error:
             self.status.SetLabel(str(error))
             return
@@ -363,7 +387,7 @@ class EventRunnerDialog(AccessibleDialog):
         if data is None:
             return
         try:
-            self.client.fire_event(event_type, data)
+            run_network_task(self, lambda: self.client.fire_event(event_type, data), "Firing event...")
         except HomeAssistantRequestError as error:
             self.status.SetLabel(str(error))
             return
@@ -386,7 +410,7 @@ def _json_object(control: wx.TextCtrl, status: wx.StaticText) -> dict[str, objec
 
 def _target_domains(details: dict[str, object]) -> set[str] | None:
     target = details.get("target")
-    if not isinstance(target, dict) or "entity" not in target:
+    if not isinstance(target, dict):
         return None
     entity = target.get("entity")
     entries = entity if isinstance(entity, list) else [entity]

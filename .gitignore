@@ -23,3 +23,8 @@ credentials.json
 auth.json
 secrets.json
 .accessible-ha/
+
+# Signing secrets and local audit output must never be committed.
+*.pfx
+security-*.json
+security-*.py

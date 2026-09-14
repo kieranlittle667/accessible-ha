@@ -6,20 +6,29 @@ from __future__ import annotations
 import os
 import plistlib
 import shutil
+import stat
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
 
 
-APP_NAME = "Accessible Home Assistant"
+APP_NAME = "accessible-ha"
 BUNDLE_ID = "com.kieranlittle.accessible-ha"
 DEFAULT_CODESIGN_IDENTITY = "Accessible HA Local Code Signing"
 MINIMUM_MACOS = "12.0"
 LOCAL_NETWORK_USAGE = (
-    "Accessible Home Assistant connects to your Home Assistant instance on your local network."
+    "accessible-ha connects to your Home Assistant instance on your local network."
 )
 BONJOUR_SERVICES = ("_home-assistant._tcp", "_http._tcp", "_https._tcp")
+NOTICE_FILES = ("LICENSE", "PRIVACY.md", "THIRD_PARTY_NOTICES.md")
+
+
+def remove_readonly(function, path, error) -> None:
+    if not isinstance(error, PermissionError) or os.stat(path).st_mode & stat.S_IWRITE:
+        raise error
+    os.chmod(path, stat.S_IWRITE)
+    function(path)
 
 
 def main() -> None:
@@ -35,7 +44,7 @@ def main() -> None:
     for path in (app_path, build_dir):
         if path.exists():
             if path.is_dir():
-                shutil.rmtree(path)
+                shutil.rmtree(path, onexc=remove_readonly)
             else:
                 path.unlink()
     dist_dir.mkdir(parents=True, exist_ok=True)
@@ -56,6 +65,12 @@ def main() -> None:
         f"--osx-bundle-identifier={BUNDLE_ID}",
         "--collect-all",
         "prism",
+        "--copy-metadata", "wxPython",
+        "--copy-metadata", "websocket-client",
+        "--copy-metadata", "cffi",
+        "--copy-metadata", "cryptography",
+        "--copy-metadata", "pyinstaller",
+        "--copy-metadata", "pyobjc-framework-Cocoa",
         "--hidden-import",
         "keyring.backends.macOS",
         "--hidden-import",
@@ -68,6 +83,7 @@ def main() -> None:
         raise SystemExit(f"PyInstaller did not create {app_path}")
 
     update_info_plist(app_path, project_version(repo_root))
+    copy_notices(app_path, repo_root)
     sign_app(app_path)
     print(f"Built {app_path}")
 
@@ -103,15 +119,24 @@ def update_info_plist(app_path: Path, version: str) -> None:
         plistlib.dump(plist, file)
 
 
+def copy_notices(app_path: Path, repo_root: Path) -> None:
+    resources = app_path / "Contents" / "Resources"
+    resources.mkdir(parents=True, exist_ok=True)
+    for name in NOTICE_FILES:
+        shutil.copy2(repo_root / name, resources / name)
+
+
 def sign_app(app_path: Path) -> None:
     identity = os.environ.get("MACOS_CODESIGN_IDENTITY", DEFAULT_CODESIGN_IDENTITY)
     env = os.environ.copy()
-    subprocess.run(["xattr", "-cr", str(app_path)], check=False, env=env)
+    subprocess.run(["/usr/bin/xattr", "-cr", str(app_path)], check=False, env=env)
     subprocess.run(
-        ["codesign", "--force", "--deep", "--sign", identity, str(app_path)],
+        ["/usr/bin/codesign", "--force", "--deep", "--sign", identity, str(app_path)],
         check=True,
         env=env,
     )
+
+    subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app_path)], check=True)
 
 
 if __name__ == "__main__":

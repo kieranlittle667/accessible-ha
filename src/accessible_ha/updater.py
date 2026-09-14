@@ -1,0 +1,571 @@
+"""GitHub release checks and the portable self-update helper."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import json
+import hashlib
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from typing import Iterable
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+from zipfile import ZipFile
+
+from accessible_ha import __version__
+from accessible_ha.security.update_manifest import (
+    MANIFEST_NAME, MAX_MANIFEST_BYTES, asset_name, architecture, release_url, verify_manifest,
+)
+from accessible_ha.security.update_archive import validate_archive, reject_tree_links
+from accessible_ha.security import macos_update
+
+
+PROJECT_URL = "https://github.com/kieranlittle667/accessible-ha"
+RELEASES_API_URL = "https://api.github.com/repos/kieranlittle667/accessible-ha/releases?per_page=100"
+APP_NAME = "accessible-ha"
+LEGACY_APP_NAME = "Accessible Home Assistant"
+USER_AGENT = f"{APP_NAME}/{__version__} updater"
+PRESERVED_NAMES = frozenset({"Backups", "Config", "Logs", "Settings"})
+
+
+@dataclass(frozen=True, slots=True)
+class ReleaseAsset:
+    name: str
+    download_url: str
+    digest: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Release:
+    tag: str
+    page_url: str
+    notes: str
+    assets: tuple[ReleaseAsset, ...]
+    draft: bool = False
+    prerelease: bool = False
+
+    @property
+    def version_text(self) -> str:
+        return self.tag.strip().lstrip("vV")
+
+
+class _UpdateRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _validate_download_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _validate_download_url(url: str) -> None:
+    parsed = urlsplit(url)
+    if (parsed.scheme != "https" or parsed.username is not None or parsed.password is not None
+            or parsed.port not in (None, 443) or parsed.fragment
+            or any(c.isspace() or ord(c) < 32 for c in url)
+            or parsed.hostname not in {"github.com", "api.github.com", "release-assets.githubusercontent.com"}):
+        raise ValueError("Updates require HTTPS on an approved GitHub download host.")
+
+
+urlopen = build_opener(_UpdateRedirects()).open
+
+
+def _read_bounded(response, limit: int) -> bytes:
+    data = response.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("The update response exceeds its size limit.")
+    return data
+
+
+def safe_release_page(release: Release) -> str:
+    try:
+        return release_url(release.tag)
+    except ValueError:
+        return f"{PROJECT_URL}/releases"
+
+
+def parse_version(value: str) -> tuple[int, ...] | None:
+    """Return a comparable numeric release version, ignoring a leading v."""
+    text = value.strip().lstrip("vV")
+    parts = text.split(".")
+    if not parts or any(not part.isdigit() for part in parts):
+        return None
+    numbers = tuple(int(part) for part in parts)
+    return numbers + (0,) * (3 - len(numbers))
+
+
+def releases_from_json(payload: str) -> list[Release]:
+    rows = json.loads(payload)
+    if not isinstance(rows, list):
+        raise ValueError("GitHub returned an unexpected releases response.")
+    releases: list[Release] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        assets = tuple(
+            ReleaseAsset(
+                str(asset.get("name", "")),
+                str(asset.get("browser_download_url", "")),
+                str(asset.get("digest", "") or ""),
+            )
+            for asset in (row.get("assets") if isinstance(row.get("assets"), list) else [])
+            if isinstance(asset, dict)
+        )
+        releases.append(
+            Release(
+                tag=str(row.get("tag_name", "")),
+                page_url=str(row.get("html_url", "")),
+                notes=str(row.get("body", "") or ""),
+                assets=assets,
+                draft=bool(row.get("draft", False)),
+                prerelease=bool(row.get("prerelease", False)),
+            )
+        )
+    return releases
+
+
+def fetch_releases(timeout: float = 20) -> list[Release]:
+    request = Request(
+        RELEASES_API_URL,
+        headers={"Accept": "application/vnd.github+json", "User-Agent": USER_AGENT},
+    )
+    with urlopen(request, timeout=timeout) as response:
+        _validate_download_url(response.geturl())
+        return releases_from_json(_read_bounded(response, 4 * 1024 * 1024).decode("utf-8"))
+
+
+def latest_release(releases: Iterable[Release]) -> Release | None:
+    versioned = [
+        (version, release)
+        for release in releases
+        if not release.draft
+        and not release.prerelease
+        and (version := parse_version(release.version_text)) is not None
+    ]
+    return max(versioned, key=lambda item: item[0])[1] if versioned else None
+
+
+def newer_releases(
+    releases: Iterable[Release], current_version: str = __version__
+) -> list[Release]:
+    current = parse_version(current_version)
+    if current is None:
+        return []
+    result = [
+        release
+        for release in releases
+        if not release.draft
+        and not release.prerelease
+        and (version := parse_version(release.version_text)) is not None
+        and version > current
+    ]
+    return sorted(result, key=lambda release: parse_version(release.version_text) or ())
+
+
+def update_release_notes(releases: Iterable[Release], current_version: str = __version__) -> str:
+    updates = newer_releases(releases, current_version)
+    latest = updates[-1].version_text if updates else current_version
+    lines = [
+        f"Your version: {current_version}",
+        f"New version: {latest}",
+        "",
+        f"Changes between {current_version} and {latest}",
+    ]
+    for release in updates:
+        lines.extend(("", release.tag, format_release_notes(release.notes)))
+    if not updates:
+        lines.extend(("", "No release notes were provided for this update."))
+    return "\n".join(lines).rstrip()
+
+
+def format_release_notes(markdown: str) -> str:
+    if not markdown.strip():
+        return "No release notes were provided for this update."
+    result: list[str] = []
+    previous_blank = True
+    for raw_line in markdown.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = raw_line.rstrip()
+        stripped = line.lstrip()
+        if not stripped:
+            if not previous_blank:
+                result.append("")
+            previous_blank = True
+            continue
+        if stripped.startswith("#"):
+            line = stripped.lstrip("#").strip()
+        result.append(line)
+        previous_blank = False
+    return "\n".join(result).rstrip()
+
+
+def release_asset(release: Release, system: str | None = None) -> ReleaseAsset | None:
+    try:
+        wanted = asset_name(system or platform.system(), architecture())
+    except ValueError:
+        return None
+    return next((asset for asset in release.assets if asset.name == wanted), None)
+
+
+def installation_root(executable: Path | None = None, system: str | None = None) -> Path | None:
+    if not getattr(sys, "frozen", False) and executable is None:
+        return None
+    executable = (executable or Path(sys.executable)).resolve()
+    system = system or platform.system()
+    if system == "Darwin":
+        for parent in executable.parents:
+            if parent.suffix == ".app":
+                return parent
+        return None
+    return executable.parent
+
+
+def _helper_parent() -> Path:
+    # mkdtemp creates an unpredictable, mode-0700 directory on POSIX. Windows
+    # uses the current user's private temporary directory and inherited ACLs.
+    return Path(tempfile.gettempdir()).resolve()
+
+
+def start_self_update(release: Release) -> bool:
+    """Authenticate metadata before closing the app or copying the helper."""
+    target = installation_root()
+    if target is None or platform.system() not in {"Windows", "Darwin"}:
+        return False
+    _validate_installation(target)
+    if platform.system() == "Darwin":
+        macos_update.preflight(target)
+        macos_update.validate_bundle(target, expected_version=__version__)
+    url = release_url(release.tag, MANIFEST_NAME)
+    with urlopen(Request(url, headers={"User-Agent": USER_AGENT}), timeout=20) as response:
+        _validate_download_url(response.geturl())
+        manifest = _read_bounded(response, MAX_MANIFEST_BYTES)
+    verify_manifest(manifest, expected_tag=release.tag)
+    _validate_installation(target)
+    helper_root = Path(tempfile.mkdtemp(prefix="AccessibleHAUpdater-", dir=_helper_parent()))
+    helper_app = helper_root / (target.name if platform.system() == "Darwin" else "app")
+    if platform.system() == "Darwin":
+        macos_update.copy_bundle(target, helper_app, expected_version=__version__)
+    else:
+        shutil.copytree(target, helper_app)
+    relative_executable = Path(sys.executable).resolve().relative_to(target)
+    helper_executable = helper_app / relative_executable
+    (helper_root / MANIFEST_NAME).write_bytes(manifest)
+    (helper_root / "request.json").write_text(json.dumps({
+        "target": str(target), "pid": os.getpid(), "tag": release.tag,
+    }), encoding="utf-8")
+    environment = macos_update.clean_environment() if platform.system() == "Darwin" else os.environ.copy()
+    environment["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    process = subprocess.Popen([str(helper_executable), "--apply-update"], cwd=helper_app,
+                               close_fds=True, env=environment)
+    _wait_for_helper_ready(process, helper_root)
+    return True
+
+
+def _wait_for_helper_ready(process, helper_root: Path, timeout: float = 30) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        error = helper_root / "startup-error.txt"
+        if error.is_file():
+            with error.open("rb") as source:
+                message = _read_bounded(source, 8192).decode("utf-8", errors="replace")
+            raise RuntimeError(f"The updater could not start. Your app is still open. {message}")
+        if (helper_root / "ready").is_file():
+            return
+        if process.poll() is not None:
+            raise RuntimeError("The updater exited before it was ready. Your app is still open; try again or install the signed release manually.")
+        time.sleep(0.1)
+    if process.poll() is None:
+        process.terminate()  # Only the helper created by this call; parent stays open.
+    raise TimeoutError("The updater did not become ready. Your app is still open; no replacement was started.")
+
+
+def _validate_installation(target: Path) -> None:
+    if not target.is_absolute() or target == Path(target.anchor) or target.is_symlink() or target.is_junction():
+        raise ValueError("The update target must be an existing application directory.")
+    # Reject linked parents as well: portable installation paths must be stable.
+    for path in (target, *target.parents):
+        if path.is_symlink() or path.is_junction():
+            raise ValueError("Updates cannot replace a linked installation path.")
+    executable = target / ("Contents/MacOS/accessible-ha" if target.suffix == ".app" else "accessible-ha.exe")
+    if not target.is_dir() or not executable.is_file() or executable.is_symlink():
+        raise ValueError("The update target is not an accessible-ha installation.")
+
+
+def apply_update_from_command_line(arguments: list[str]) -> bool:
+    """The helper derives its request location; URLs/restart commands are not CLI options."""
+    if "--apply-update" not in arguments:
+        return False
+    target = None
+    helper_root = None
+    helper_ready = False
+    try:
+        if arguments != ["--apply-update"] or not getattr(sys, "frozen", False):
+            raise ValueError("Update mode can only run from the packaged update helper.")
+        helper_app = installation_root()
+        if helper_app is None:
+            raise ValueError("Invalid update helper location.")
+        helper_candidate = helper_app.parent
+        if (helper_candidate.parent != _helper_parent() or not helper_candidate.name.startswith("AccessibleHAUpdater-")
+                or helper_candidate.is_symlink() or helper_candidate.is_junction()):
+            raise ValueError("Invalid update helper location.")
+        helper_root = helper_candidate
+        request_path = helper_root / "request.json"
+        manifest_path = helper_root / MANIFEST_NAME
+        if request_path.is_symlink() or manifest_path.is_symlink():
+            raise ValueError("Linked update requests are not supported.")
+        with request_path.open("rb") as source:
+            request = json.loads(_read_bounded(source, 4096))
+        with manifest_path.open("rb") as source:
+            manifest = _read_bounded(source, MAX_MANIFEST_BYTES)
+        update = verify_manifest(manifest, expected_tag=request["tag"])
+        candidate = Path(request["target"])
+        _validate_installation(candidate)
+        candidate = candidate.resolve()
+        if candidate == helper_root or helper_root in candidate.parents or candidate in helper_root.parents:
+            raise ValueError("The update target overlaps the helper.")
+        pid = request["pid"]
+        if type(pid) is not int or pid <= 0 or pid == os.getpid():
+            raise ValueError("Invalid update parent process.")
+        target = candidate
+        if platform.system() == "Darwin":
+            macos_update.preflight(target)
+        (helper_root / "ready").touch()
+        helper_ready = True
+        _write_update_log(target, f"Preparing authenticated update {update.tag}.")
+        _apply_downloaded_update(manifest, target, helper_root, wait_pid=pid)
+        _write_update_log(target, "Update applied. Restarting accessible-ha.")
+        if platform.system() == "Darwin":
+            macos_update.restart(target)
+        else:
+            subprocess.Popen([str(target / "accessible-ha.exe")], cwd=target, close_fds=True)
+        (helper_root / "completed").touch()
+    except Exception as error:
+        if target is not None:
+            _write_update_log(target, f"ERROR: {error}")
+        if helper_root is not None and not helper_ready:
+            try:
+                (helper_root / "startup-error.txt").write_bytes(str(error).encode("utf-8")[:8192])
+            except OSError:
+                _show_updater_error(str(error))
+        else:
+            _show_updater_error(str(error))
+    return True
+
+
+def _apply_downloaded_update(
+    manifest: bytes, target: Path, temp_root: Path, *, wait_pid: int = 0,
+) -> None:
+    update = verify_manifest(manifest)
+    _validate_installation(target)
+    if platform.system() == "Darwin":
+        macos_update.preflight(target)
+    work = Path(tempfile.mkdtemp(prefix="payload-", dir=temp_root))
+    archive = work / "update.zip"
+    stage = work / "stage"
+    stage.mkdir()
+    request = Request(update.download_url, headers={"User-Agent": USER_AGENT})
+    deadline = time.monotonic() + 300
+    with urlopen(request, timeout=30) as response, archive.open("xb") as output:
+        _validate_download_url(response.geturl())
+        total = 0
+        while chunk := response.read(min(1024 * 1024, update.size - total + 1)):
+            total += len(chunk)
+            if total > update.size or time.monotonic() > deadline:
+                raise ValueError("The update download exceeded its signed size or time limit.")
+            output.write(chunk)
+    if total != update.size:
+        raise ValueError("The update download does not match its signed size.")
+    _verify_digest(archive, "sha256:" + update.sha256)
+    _extract_update_archive(archive, stage)
+    source = _find_update_source(stage, target)
+    if source is None:
+        raise ValueError("The downloaded ZIP does not contain the expected application layout.")
+    if platform.system() == "Darwin":
+        macos_update.validate_bundle(source, expected_version=update.tag[1:])
+    # Stage on the destination volume. Native macOS copies preserve metadata,
+    # and the copied bundle is verified before touching the installed app.
+    transaction = Path(tempfile.mkdtemp(prefix=".accessible-ha-update-", dir=target.parent))
+    if platform.system() == "Darwin":
+        backup = transaction / "previous.app"
+        macos_update.copy_bundle(source, backup, expected_version=update.tag[1:])
+        _wait_for_process_exit(wait_pid)
+        verify_manifest(manifest)
+        _validate_installation(target)
+        macos_update.preflight(target)
+        macos_update.exchange_bundles(target, backup)
+        _write_update_log(target, f"Previous app retained at {backup}")
+        return
+    replacement, backup = transaction / "new", transaction / "previous"
+    shutil.copytree(source, replacement)
+    _wait_for_process_exit(wait_pid)
+    verify_manifest(manifest)
+    _validate_installation(target)
+    _restore_preserved_items(target, replacement)
+    target.rename(backup)
+    try:
+        replacement.rename(target)
+    except Exception:
+        backup.rename(target)
+        raise
+
+
+def _verify_digest(archive: Path, expected_digest: str) -> None:
+    if not expected_digest:
+        raise ValueError("The release asset does not include a SHA-256 digest.")
+    algorithm, separator, expected = expected_digest.partition(":")
+    if separator != ":" or algorithm.casefold() != "sha256" or len(expected) != 64:
+        raise ValueError("The release asset has an invalid SHA-256 digest.")
+    checksum = hashlib.sha256()
+    with archive.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            checksum.update(chunk)
+    actual = checksum.hexdigest()
+    if actual.casefold() != expected.casefold():
+        raise ValueError("The downloaded update failed its SHA-256 integrity check.")
+
+
+def _safe_extract(archive: ZipFile, destination: Path) -> None:
+    _validate_archive_paths(archive, destination)
+    archive.extractall(destination)
+
+
+def _validate_archive_paths(archive: ZipFile, destination: Path) -> None:
+    validate_archive(archive, destination, allow_symlinks=platform.system() == "Darwin")
+
+
+def _extract_update_archive(archive_path: Path, destination: Path) -> None:
+    if platform.system() == "Darwin":
+        # Release bundles are made with ditto; using it to unpack retains executable
+        # modes, framework symlinks, extended attributes, and the code signature.
+        with ZipFile(archive_path) as archive:
+            _validate_archive_paths(archive, destination)
+        macos_update.run_tool(
+            ["/usr/bin/ditto", "-x", "-k", "--rsrc", "--extattr", "--acl", "--qtn",
+             str(archive_path), str(destination)], timeout=180,
+        )
+        _validate_extracted_symlinks(destination)
+        return
+    with ZipFile(archive_path) as archive:
+        _safe_extract(archive, destination)
+
+
+def _find_update_source(stage: Path, target: Path) -> Path | None:
+    source = stage / ("accessible-ha.app" if target.suffix == ".app" else APP_NAME)
+    executable = source / ("Contents/MacOS/accessible-ha" if target.suffix == ".app" else "accessible-ha.exe")
+    if source.is_symlink() or not executable.is_file() or executable.is_symlink():
+        return None
+    return source
+
+
+def _validate_extracted_symlinks(destination: Path) -> None:
+    root = destination.resolve()
+    for path in destination.rglob("*"):
+        if not path.is_symlink():
+            continue
+        resolved = path.resolve()
+        if resolved != root and root not in resolved.parents:
+            raise ValueError("The update ZIP contains an unsafe symbolic link.")
+
+
+def _restore_preserved_items(backup: Path, target: Path) -> None:
+    if not backup.is_dir() or backup.suffix == ".app" or target.suffix == ".app":
+        return
+    for name in PRESERVED_NAMES:
+        old = backup / name
+        new = target / name
+        if not old.exists() and not old.is_symlink():
+            continue
+        reject_tree_links(old)
+        reject_tree_links(new)
+        # Leave the backup intact until every preserved item has been copied so
+        # rollback cannot lose files moved out of the old installation.
+        if old.is_dir():
+            shutil.copytree(old, new, dirs_exist_ok=True)
+        else:
+            shutil.copy2(old, new)
+
+
+def _wait_for_process_exit(pid: int, timeout: float = 30) -> None:
+    if pid <= 0:
+        return
+    if platform.system() == "Windows":
+        # os.kill(pid, 0) terminates a process on Windows; it is only a probe on POSIX.
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE only
+        if not handle:
+            error = ctypes.get_last_error()
+            if error == 87:  # ERROR_INVALID_PARAMETER: process already exited
+                return
+            raise ctypes.WinError(error)
+        try:
+            status = kernel32.WaitForSingleObject(handle, max(0, int(timeout * 1000)))
+            if status == 0:
+                return
+            if status != 0x102:  # WAIT_TIMEOUT
+                raise ctypes.WinError(ctypes.get_last_error())
+        finally:
+            kernel32.CloseHandle(handle)
+        raise TimeoutError("The app is still running; the update was not applied.")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.25)
+    raise TimeoutError("The app is still running; the update was not applied.")
+
+
+def _write_update_log(target: Path, message: str) -> None:
+    try:
+        log_root = (Path.home() / "Library/Logs/accessible-ha" if target.suffix == ".app"
+                    else target / "Logs")
+        log_root.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+        with (log_root / "Update.log").open("a", encoding="utf-8") as log:
+            log.write(f"{timestamp} {message}\n")
+    except OSError:
+        pass
+
+
+def _show_updater_error(message: str) -> None:
+    try:
+        import wx
+
+        app = wx.App(False)
+        wx.MessageBox(
+            f"accessible-ha update failed:\n\n{message}",
+            "accessible-ha updater",
+            wx.OK | wx.ICON_ERROR,
+        )
+        app.Destroy()
+    except Exception:
+        pass
+
+
+def cleanup_stale_updaters(max_age_seconds: int = 86_400) -> None:
+    cutoff = time.time() - max_age_seconds
+    for path in _helper_parent().glob("AccessibleHAUpdater-*"):
+        try:
+            if (path.is_symlink() or path.is_junction() or not path.is_dir()
+                    or not (path / "completed").is_file()):
+                continue
+            if path.stat().st_mtime < cutoff:
+                # Never traverse a redirected tree during unattended cleanup.
+                # macOS helper bundles contain legitimate internal links, so
+                # rmtree uses its native no-follow handling for those entries.
+                shutil.rmtree(path)
+        except OSError:
+            pass

@@ -2,12 +2,8 @@
 
 from __future__ import annotations
 
-import ctypes
 import importlib
-import os
-from pathlib import Path
 import platform
-import sys
 import threading
 
 
@@ -15,9 +11,6 @@ class ScreenReaderOutput:
     """Output short confirmations through the active screen reader when possible."""
 
     def __init__(self) -> None:
-        self._attempted = False
-        self._tolk: ctypes.CDLL | None = None
-        self._dll_directory = None
         self._main_thread_id = threading.main_thread().ident
         self._prism = None
         self._prism_context = None
@@ -29,32 +22,23 @@ class ScreenReaderOutput:
             return False
         system = platform.system()
         if system == "Windows":
-            return self._speak_windows(message, interrupt)
+            return self._speak_prism(message, interrupt)
         if system == "Darwin":
             return self._speak_macos(message, interrupt)
         return False
-
-    def _speak_windows(self, message: str, interrupt: bool) -> bool:
-        if not self._load_tolk():
-            return False
-        assert self._tolk is not None
-        try:
-            return bool(self._tolk.Tolk_Output(message, interrupt))
-        except (OSError, ValueError):
-            return False
 
     def _speak_macos(self, message: str, interrupt: bool) -> bool:
         if threading.current_thread().ident != self._main_thread_id:
             try:
                 import wx
 
-                wx.CallAfter(self._speak_macos_on_main, message, interrupt)
+                wx.CallAfter(self._speak_prism, message, interrupt)
                 return True
             except Exception:
                 pass
-        return self._speak_macos_on_main(message, interrupt)
+        return self._speak_prism(message, interrupt)
 
-    def _speak_macos_on_main(self, message: str, interrupt: bool, *, retry: bool = True) -> bool:
+    def _speak_prism(self, message: str, interrupt: bool, *, retry: bool = True) -> bool:
         try:
             backend = self._load_prism_backend()
             backend.speak(message, interrupt)
@@ -66,56 +50,11 @@ class ScreenReaderOutput:
         except Exception:
             self._reset_prism_backend(reset_context=not retry)
             if retry:
-                return self._speak_macos_on_main(message, interrupt, retry=False)
+                return self._speak_prism(message, interrupt, retry=False)
             return False
 
     def shutdown(self) -> None:
-        if self._tolk is not None:
-            try:
-                self._tolk.Tolk_Unload()
-            except OSError:
-                pass
-        self._tolk = None
-        if self._dll_directory is not None:
-            self._dll_directory.close()
-            self._dll_directory = None
         self._reset_prism_backend(reset_context=True)
-
-    def _load_tolk(self) -> bool:
-        if self._tolk is not None:
-            return True
-        if self._attempted or platform.system() != "Windows":
-            return False
-        self._attempted = True
-        for path in _tolk_candidates():
-            try:
-                if self._dll_directory is None and hasattr(os, "add_dll_directory"):
-                    self._dll_directory = os.add_dll_directory(str(path.parent))
-                tolk = ctypes.CDLL(str(path))
-                tolk.Tolk_Load.argtypes = []
-                tolk.Tolk_Load.restype = None
-                tolk.Tolk_IsLoaded.argtypes = []
-                tolk.Tolk_IsLoaded.restype = ctypes.c_bool
-                tolk.Tolk_Unload.argtypes = []
-                tolk.Tolk_Unload.restype = None
-                tolk.Tolk_TrySAPI.argtypes = [ctypes.c_bool]
-                tolk.Tolk_TrySAPI.restype = None
-                tolk.Tolk_PreferSAPI.argtypes = [ctypes.c_bool]
-                tolk.Tolk_PreferSAPI.restype = None
-                tolk.Tolk_Output.argtypes = [ctypes.c_wchar_p, ctypes.c_bool]
-                tolk.Tolk_Output.restype = ctypes.c_bool
-                tolk.Tolk_TrySAPI(True)
-                tolk.Tolk_PreferSAPI(False)
-                tolk.Tolk_Load()
-                if tolk.Tolk_IsLoaded():
-                    self._tolk = tolk
-                    return True
-            except (OSError, AttributeError):
-                if self._dll_directory is not None:
-                    self._dll_directory.close()
-                    self._dll_directory = None
-                continue
-        return False
 
     def _load_prism_backend(self):
         if self._prism_backend is not None:
@@ -149,13 +88,3 @@ class ScreenReaderOutput:
         self._prism_backend_id = None
         if reset_context:
             self._prism_context = None
-
-
-def _tolk_candidates() -> list[Path]:
-    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[3]))
-    executable_dir = Path(sys.executable).resolve().parent
-    return [
-        executable_dir / "Tolk.dll",
-        base / "Tolk.dll",
-        base / "resources" / "Tolk.dll",
-    ]

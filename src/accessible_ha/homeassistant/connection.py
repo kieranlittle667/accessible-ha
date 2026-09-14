@@ -19,6 +19,8 @@ class ConnectionSettings:
     @classmethod
     def create(cls, base_url: str, allow_insecure_local: bool = False) -> "ConnectionSettings":
         normalized = base_url.strip().rstrip("/")
+        if any(character.isspace() or ord(character) < 32 for character in normalized):
+            raise ConnectionValidationError("The Home Assistant address cannot contain whitespace.")
         try:
             parsed = urlparse(normalized)
             parsed_port = parsed.port
@@ -28,7 +30,7 @@ class ConnectionSettings:
             ) from error
         if parsed.scheme not in {"https", "http"} or not parsed.hostname:
             raise ConnectionValidationError("Enter a valid Home Assistant HTTP or HTTPS address.")
-        if parsed.username or parsed.password:
+        if parsed.username is not None or parsed.password is not None:
             raise ConnectionValidationError("Credentials must not be included in the address.")
         if parsed.path or parsed.params or parsed.query or parsed.fragment:
             raise ConnectionValidationError(
@@ -51,14 +53,21 @@ class ConnectionSettings:
 
     @property
     def websocket_url(self) -> str:
-        scheme = "wss" if self.base_url.startswith("https://") else "ws"
-        return f"{scheme}://{self.base_url.split('://', 1)[1]}/api/websocket"
+        # Parse the case-insensitive scheme without changing existing vault keys.
+        parsed = urlparse(self.base_url)
+        scheme = "wss" if parsed.scheme == "https" else "ws"
+        return parsed._replace(scheme=scheme, path="/api/websocket").geturl()
 
 
 def _is_local_address(hostname: str) -> bool:
     if hostname.lower() in {"localhost", "homeassistant.local"} or hostname.lower().endswith(".local"):
         return True
     try:
-        return ipaddress.ip_address(hostname).is_private or ipaddress.ip_address(hostname).is_loopback
+        address = ipaddress.ip_address(hostname)
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+            address = address.ipv4_mapped
+        networks = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8",
+                    "169.254.0.0/16", "fc00::/7", "fe80::/10", "::1/128")
+        return any(address in ipaddress.ip_network(network) for network in networks)
     except ValueError:
         return False

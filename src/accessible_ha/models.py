@@ -62,7 +62,14 @@ class Entity:
 
     def adjustable_controls(self) -> list[AdjustableControl]:
         controls: list[AdjustableControl] = []
-        if self.domain == "light" and isinstance(self.attributes.get("brightness"), (int, float)):
+        if self.state == "unavailable":
+            return controls
+        color_modes = self.attributes.get("supported_color_modes") or []
+        if self.domain == "light" and (
+            isinstance(self.attributes.get("brightness"), (int, float))
+            or isinstance(color_modes, (list, tuple))
+            and bool(set(color_modes) - {"onoff", "unknown"})
+        ):
             controls.append(
                 AdjustableControl(
                     "Set brightness",
@@ -84,7 +91,7 @@ class Entity:
                     float(self.attributes.get("min_temp", 7)),
                     float(self.attributes.get("max_temp", 35)),
                     float(self.attributes.get("target_temp_step", 0.5)),
-                    str(self.attributes.get("temperature_unit") or "degrees Celsius"),
+                    str(self.attributes.get("temperature_unit") or "degrees"),
                 )
             )
         if self.domain == "media_player":
@@ -118,7 +125,8 @@ class Entity:
                     0, 100, unit="percent"
                 )
             )
-        if self.domain == "cover" and isinstance(self.attributes.get("current_position"), (int, float)):
+        if (self.domain == "cover" and self.supports_feature(4)
+                and isinstance(self.attributes.get("current_position"), (int, float))):
             controls.append(
                 AdjustableControl(
                     "Set position", "Open percentage", "number",
@@ -155,10 +163,13 @@ class Entity:
         return controls
 
     def supports_media_feature(self, flag: int) -> bool:
+        return self.domain == "media_player" and self.supports_feature(flag)
+
+    def supports_feature(self, flag: int) -> bool:
         features = self.attributes.get("supported_features")
         if isinstance(features, int):
             return bool(features & flag)
-        return self.domain == "media_player"
+        return True
 
     def control_for_action(self, action: str) -> AdjustableControl | None:
         return next(
@@ -190,13 +201,15 @@ class Entity:
 
     def state_summary(self) -> str:
         state = self.state.replace("_", " ")
+        if self.state in {"unavailable", "unknown"}:
+            return state
         if self.domain == "light" and self.state == "on":
             percentage = self.brightness_percentage()
             if percentage is not None:
                 return f"on, brightness {percentage} percent"
         if self.domain == "climate":
             target = self.attributes.get("temperature")
-            unit = self.attributes.get("temperature_unit") or "degrees Celsius"
+            unit = self.attributes.get("temperature_unit") or "degrees"
             current = self.attributes.get("current_temperature")
             if isinstance(target, (int, float)):
                 summary = f"{state}, target {_format_number(float(target))} {unit}"
@@ -282,6 +295,18 @@ class Entity:
 
     def available_actions(self) -> list[str]:
         favorite_action = "Remove from favourites" if self.favorite else "Add to favourites"
+        if self.state == "unavailable":
+            return [favorite_action, "View details"]
+        if self.domain == "cover":
+            actions = []
+            if self.supports_feature(1):
+                actions.append("Open")
+            if self.supports_feature(2):
+                actions.append("Close")
+            if self.supports_feature(8):
+                actions.append("Stop cover")
+            return [*actions, *(control.action for control in self.adjustable_controls()),
+                    favorite_action, "View details"]
         if self.domain == "media_player":
             actions: list[str] = []
             if self.state == "off" and self.supports_media_feature(MEDIA_FEATURE_TURN_ON):
@@ -324,9 +349,9 @@ class Entity:
         if self.domain == "automation":
             return ["Disable" if self.state == "on" else "Enable", "Run", favorite_action, "View details"]
         if self.domain == "update":
-            actions = ["Install update"] if self.state == "on" else []
+            actions = ["Install update"] if self.state == "on" and self.supports_feature(1) else []
             return [*actions, favorite_action, "View details"]
-        if self.domain == "button":
+        if self.domain in {"button", "input_button"}:
             return ["Press", favorite_action, "View details"]
         return [*(control.action for control in self.adjustable_controls()), favorite_action, "View details"]
 

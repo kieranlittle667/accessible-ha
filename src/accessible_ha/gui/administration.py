@@ -6,6 +6,7 @@ import json
 from typing import Callable
 
 import wx
+from accessible_ha.gui.network_task import run_network_task
 
 from accessible_ha.administration import (
     ADMIN_SECTIONS,
@@ -320,7 +321,8 @@ class LiveAdministrationDialog(wx.Dialog):
 
     def refresh_items(self, keep_id: str | None = None) -> None:
         try:
-            self.items = self.controller.items(self.selected_section())
+            section = self.selected_section()
+            self.items = run_network_task(self, lambda: self.controller.items(section), "Loading administration...")
         except HomeAssistantRequestError as error:
             self.items = []
             self.status.SetLabel(str(error))
@@ -355,7 +357,8 @@ class LiveAdministrationDialog(wx.Dialog):
             )
             return
         try:
-            configuration = self.controller.configuration(item)
+            configuration = run_network_task(self, lambda: self.controller.configuration(item),
+                                             "Loading configuration...")
             dialog = LiveJsonEditorDialog(self, item, configuration)
             if dialog.ShowModal() == wx.ID_OK:
                 confirmation = wx.MessageDialog(
@@ -367,7 +370,9 @@ class LiveAdministrationDialog(wx.Dialog):
                 accepted = confirmation.ShowModal() == wx.ID_YES
                 confirmation.Destroy()
                 if accepted:
-                    message = self.controller.save_configuration(item, dialog.value())
+                    value = dialog.value()
+                    message = run_network_task(self, lambda: self.controller.save_configuration(item, value),
+                                               "Saving configuration...")
                     self.refresh_items(item.item_id)
                     self.status.SetLabel(message)
                     self.announce(message)
@@ -379,7 +384,7 @@ class LiveAdministrationDialog(wx.Dialog):
 
     def on_refresh(self, _event: wx.CommandEvent) -> None:
         try:
-            self.controller.refresh()
+            run_network_task(self, self.controller.refresh)
             self.refresh_items()
             self.status.SetLabel("Administration refreshed.")
         except HomeAssistantRequestError as error:

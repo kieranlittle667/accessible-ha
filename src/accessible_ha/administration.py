@@ -13,6 +13,7 @@ from accessible_ha.homeassistant.websocket_commands import (
     get_lovelace_configuration,
     list_lovelace_dashboards,
     save_lovelace_configuration,
+    validate_automation_parts,
 )
 from accessible_ha.models import Entity
 
@@ -167,6 +168,11 @@ class LiveAdministrationController:
                 raise HomeAssistantRequestError(
                     "Home Assistant returned an invalid dashboard list."
                 )
+            # Older HA releases omit the implicit Overview from this list;
+            # newer releases can expose it explicitly at "lovelace".
+            dashboards = [item for item in dashboards if isinstance(item, dict)]
+            if not any(item.get("url_path") in {None, "", "lovelace"} for item in dashboards):
+                dashboards.append({"title": "Overview", "url_path": None})
             return sorted(
                 (self._dashboard_item(item) for item in dashboards if isinstance(item, dict)),
                 key=lambda item: item.name.casefold(),
@@ -201,7 +207,14 @@ class LiveAdministrationController:
         self.controller.refresh()
 
     def can_edit(self, item: AdministrationItem) -> bool:
-        return item.section == "Dashboards" or self._configuration_id(item) is not None
+        if item.section == "Dashboards":
+            return item.configuration.get("mode") != "yaml"
+        if item.section not in self.SECTION_DOMAINS:
+            return False
+        entity = self._find_entity(item.item_id)
+        return entity is not None and (
+            item.section == "Scripts" or bool(entity.attributes.get("id"))
+        )
 
     def configuration(self, item: AdministrationItem) -> dict[str, object]:
         if item.section == "Dashboards":
@@ -226,6 +239,8 @@ class LiveAdministrationController:
     def save_configuration(
         self, item: AdministrationItem, configuration: dict[str, object]
     ) -> str:
+        if not self.can_edit(item):
+            raise ValueError(f"{item.name} is read-only or is no longer available.")
         if item.section == "Dashboards":
             self.controller.client.websocket_command(
                 save_lovelace_configuration(
@@ -238,6 +253,22 @@ class LiveAdministrationController:
             raise ValueError(
                 f"{item.name} does not expose an editable Home Assistant UI configuration ID."
             )
+        parts = {}
+        if item.section == "Automations":
+            for singular, plural in (("trigger", "triggers"), ("condition", "conditions"), ("action", "actions")):
+                if plural in configuration or singular in configuration:
+                    parts[singular] = configuration.get(plural, configuration.get(singular))
+        elif "sequence" in configuration:
+            parts["action"] = configuration["sequence"]
+        if parts:
+            validation = self.controller.client.websocket_command(validate_automation_parts(1, **parts))
+            if not isinstance(validation, dict):
+                raise HomeAssistantRequestError("Home Assistant returned invalid configuration validation.")
+            for name in parts:
+                result = validation.get(name)
+                if not isinstance(result, dict) or result.get("valid") is not True:
+                    error = result.get("error") if isinstance(result, dict) else "No validation result"
+                    raise ValueError(f"Invalid {name}: {error}")
         self.controller.client.save_ui_configuration(
             "automation" if item.section == "Automations" else "script",
             config_id,
@@ -247,11 +278,12 @@ class LiveAdministrationController:
         singular = "Automation" if item.section == "Automations" else "Script"
         return f"{singular} configuration saved. {item.name}."
 
-    def _find_entity(self, entity_id: str) -> Entity:
+    def _find_entity(self, entity_id: str) -> Entity | None:
         return next(
-            entity
+            (entity
             for entity in self.controller.cached_entities().all()
-            if entity.entity_id == entity_id
+            if entity.entity_id == entity_id),
+            None,
         )
 
     def _item_for(self, entity: Entity, section: str) -> AdministrationItem:
@@ -273,6 +305,8 @@ class LiveAdministrationController:
         path = str(url_path) if url_path else None
         name = str(configuration.get("title") or path or "Overview")
         location = path or "default dashboard"
+        if configuration.get("mode") == "yaml":
+            location += ", YAML (read-only)"
         return AdministrationItem(
             path or "default-dashboard",
             "Dashboards",
@@ -287,9 +321,18 @@ class LiveAdministrationController:
         return str(url_path) if url_path else None
 
     def _configuration_id(self, item: AdministrationItem) -> str | None:
+        if item.section not in self.SECTION_DOMAINS:
+            return None
         entity = self._find_entity(item.item_id)
+        if entity is None:
+            return None
         if item.section == "Scripts":
-            return entity.entity_id.partition(".")[2]
+            entry = self.controller.client.websocket_command({
+                "id": 1, "type": "config/entity_registry/get", "entity_id": entity.entity_id,
+            })
+            if not isinstance(entry, dict) or not isinstance(entry.get("unique_id"), str):
+                raise HomeAssistantRequestError("Home Assistant did not return the script configuration ID.")
+            return entry["unique_id"] or None
         config_id = entity.attributes.get("id")
         return str(config_id) if config_id else None
 

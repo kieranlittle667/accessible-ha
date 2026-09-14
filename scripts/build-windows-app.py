@@ -4,12 +4,23 @@
 from __future__ import annotations
 
 import shutil
+import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
 
 
-APP_NAME = "Accessible Home Assistant"
+APP_NAME = "accessible-ha"
+NOTICE_FILES = ("LICENSE", "PRIVACY.md", "THIRD_PARTY_NOTICES.md")
+
+
+def remove_readonly(function, path, error) -> None:
+    """Clean generated metadata even when Windows marks it read-only."""
+    if not isinstance(error, PermissionError) or os.stat(path).st_mode & stat.S_IWRITE:
+        raise error
+    os.chmod(path, stat.S_IWRITE)
+    function(path)
 
 
 def main() -> None:
@@ -25,7 +36,7 @@ def main() -> None:
     for path in (app_path, build_dir):
         if path.exists():
             if path.is_dir():
-                shutil.rmtree(path)
+                shutil.rmtree(path, onexc=remove_readonly)
             else:
                 path.unlink()
     dist_dir.mkdir(parents=True, exist_ok=True)
@@ -43,10 +54,13 @@ def main() -> None:
         f"--distpath={dist_dir}",
         f"--workpath={build_dir}",
         f"--specpath={spec_dir}",
-        "--add-binary",
-        f"{repo_root / 'resources' / 'Tolk.dll'};.",
-        "--add-binary",
-        f"{repo_root / 'resources' / 'nvdaControllerClient64.dll'};.",
+        "--collect-all",
+        "prism",
+        "--copy-metadata", "wxPython",
+        "--copy-metadata", "websocket-client",
+        "--copy-metadata", "cffi",
+        "--copy-metadata", "cryptography",
+        "--copy-metadata", "pyinstaller",
         "--hidden-import",
         "keyring.backends.Windows",
         "--hidden-import",
@@ -62,6 +76,9 @@ def main() -> None:
     exe_path = app_path / f"{APP_NAME}.exe"
     if not exe_path.exists():
         raise SystemExit(f"PyInstaller did not create {exe_path}")
+
+    for name in NOTICE_FILES:
+        shutil.copy2(repo_root / name, app_path / name)
 
     print(f"Built {app_path}")
 
