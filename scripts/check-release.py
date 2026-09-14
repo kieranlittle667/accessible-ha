@@ -16,6 +16,9 @@ def main() -> None:
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     version = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
+    expected_python = (root / ".python-version").read_text(encoding="utf-8").strip()
+    if platform.python_version() != expected_python:
+        raise SystemExit(f"Release builds require Python {expected_python}; found {platform.python_version()}.")
     ref = os.environ.get("GITHUB_REF", "")
     if ref != f"refs/tags/v{version}":
         raise SystemExit("Release builds require a vMAJOR.MINOR.PATCH tag matching the package version.")

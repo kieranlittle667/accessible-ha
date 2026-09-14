@@ -209,7 +209,7 @@ history** displays the latest notes. The automatic check frequency is in
 **Navigation > Settings**. Automatic checks are silent when the app is current
 or the network is unavailable.
 
-From version 0.2.2, updates require an Ed25519 signature made with the
+From version 0.2.3, updates require an Ed25519 signature made with the
 maintainer's private release key. A public verification key is bundled into the
 app; changing a URL and checksum together cannot authorize a replacement.
 Unsigned, altered, expired, older, or incompatible updates are refused. This
@@ -339,3 +339,6 @@ human responsibilities.
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for notices covering
 bundled components and direct runtime dependencies.
+
+Release builds use Python 3.14.7 from `.python-version`; source development
+requires Python 3.12 or newer. See the release guide before changing the runtime.
