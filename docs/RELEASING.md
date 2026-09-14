@@ -18,7 +18,7 @@ location is deliberately established. Never embed a GitHub token in the app.
 The updater's repository and allowed download hosts are fixed in source;
 changing distribution requires a reviewed build and compatible signing tools.
 
-Version **0.2.2** introduces mandatory update signatures. Existing older apps
+Version **0.2.3** introduces mandatory update signatures. Existing older apps
 cannot gain that protection retroactively. Distribute the first protected build
 through a trusted, independently verified channel and install it manually;
 do not rely on an older updater to establish the new trust root. A signature
@@ -138,10 +138,10 @@ the offline Ed25519 key. No Windows certificate or paid Apple account is needed.
    - `accessible-ha-macOS-arm64.zip`
    - `accessible-ha-macOS-x86_64.zip`
 5. On the trusted signing computer, with the checkout matching the tag, sign
-   all packages together (replace `v0.2.2` with the actual release version):
+   all packages together (replace `v0.2.3` with the actual release version):
 
 ```powershell
-python scripts/sign-release.py --tag v0.2.2 --asset "Windows:x86_64:dist/accessible-ha-Windows-x86_64.zip" --asset "Darwin:arm64:dist/accessible-ha-macOS-arm64.zip" --asset "Darwin:x86_64:dist/accessible-ha-macOS-x86_64.zip" --output dist/accessible-ha-update.json
+python scripts/sign-release.py --tag v0.2.3 --asset "Windows:x86_64:dist/accessible-ha-Windows-x86_64.zip" --asset "Darwin:arm64:dist/accessible-ha-macOS-arm64.zip" --asset "Darwin:x86_64:dist/accessible-ha-macOS-x86_64.zip" --output dist/accessible-ha-update.json
 ```
 
 The script checks the native-vault key against the pinned public key, validates
@@ -219,6 +219,9 @@ Gatekeeper/quarantine checks are not disabled. Review logs before sharing.
 See [macOS updater verification](MACOS_UPDATER.md) for tests, troubleshooting and
 remaining native validation work.
 
-Release and CI workflows resolve the latest maintained Python 3.12 patch rather
-than reusing an older runner-preinstalled patch. Build provenance records the
-resolved interpreter version alongside package versions.
+Release and CI workflows use Python **3.14.7**, pinned in `.python-version`.
+The release guard rejects any other interpreter before signing credentials are
+imported. Update that pin when adopting a tested newer patch. The GitHub Actions
+Python 3.12 security-patch artifacts are Linux-only; requesting the latest 3.12
+on Windows/Mac selected 3.12.10. Version 0.2.3 uses a maintained binary runtime
+on all supported release platforms. Provenance records the actual interpreter.

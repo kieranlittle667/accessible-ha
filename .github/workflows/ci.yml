@@ -21,8 +21,6 @@ jobs:
           - macos-15
           - macos-15-intel
           - windows-latest
-        python-version:
-          - "3.12"
 
     steps:
       - name: Check out repository
@@ -33,7 +31,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version-file: .python-version
           check-latest: true
           cache: pip
 
@@ -64,3 +62,9 @@ jobs:
         run: |
           python scripts/build-macos-app.py
           python scripts/smoke-build.py dist/macos/accessible-ha.app/Contents/MacOS/accessible-ha
+
+      - name: Build and smoke test Windows bundle
+        if: runner.os == 'Windows'
+        run: |
+          python scripts/build-windows-app.py
+          python scripts/smoke-build.py dist/windows/accessible-ha/accessible-ha.exe

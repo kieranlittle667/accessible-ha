@@ -133,3 +133,8 @@ OPENSSL_STATIC=1 OPENSSL_DIR="$(brew --prefix openssl@3)" python -m pip install 
 ```
 
 This follows [PyCA's static macOS build guidance](https://cryptography.io/en/latest/installation/).
+
+Version 0.2.3 also pins Python 3.14.7 for all release platforms and verifies the
+interpreter before building. The v0.2.2 artifacts used Python 3.12.10 because
+newer 3.12 Windows/Mac Actions binaries were unavailable; those artifacts were
+not published. All three platform CI jobs now include packaged demo startup.
