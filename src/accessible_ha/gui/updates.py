@@ -92,4 +92,3 @@ class VersionHistoryDialog(wx.Dialog):
         )
         self.CentreOnParent()
         close.SetFocus()
-
