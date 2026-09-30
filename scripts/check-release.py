@@ -24,12 +24,15 @@ def main() -> None:
         raise SystemExit("Release builds require a vMAJOR.MINOR.PATCH tag matching the package version.")
     subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", "origin/main"], cwd=root, check=True)
     if args.record:
+        import wx
+
         commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
         packages = json.loads(subprocess.check_output(
             [os.sys.executable, "-m", "pip", "list", "--format=json"], text=True))
         args.record.write_text(json.dumps({"commit": commit, "tag": ref.removeprefix("refs/tags/"),
             "system": platform.system(), "architecture": platform.machine(),
-            "python": platform.python_version(), "packages": packages}, indent=2), encoding="utf-8")
+            "python": platform.python_version(), "wx_runtime": wx.version(),
+            "packages": packages}, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

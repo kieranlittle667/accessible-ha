@@ -21,7 +21,8 @@ LOCAL_NETWORK_USAGE = (
     "accessible-ha connects to your Home Assistant instance on your local network."
 )
 BONJOUR_SERVICES = ("_home-assistant._tcp", "_http._tcp", "_https._tcp")
-NOTICE_FILES = ("LICENSE", "PRIVACY.md", "THIRD_PARTY_NOTICES.md")
+NOTICE_FILES = ("LICENSE", "PRIVACY.md", "THIRD_PARTY_NOTICES.md",
+                "PYTHON-LICENSE.txt", "PYTHON-THIRD-PARTY.txt")
 
 
 def remove_readonly(function, path, error) -> None:
@@ -69,8 +70,9 @@ def main() -> None:
         "--copy-metadata", "websocket-client",
         "--copy-metadata", "cffi",
         "--copy-metadata", "cryptography",
+        "--recursive-copy-metadata", "keyring",
         "--copy-metadata", "pyinstaller",
-        "--copy-metadata", "pyobjc-framework-Cocoa",
+        "--recursive-copy-metadata", "pyobjc-framework-Cocoa",
         "--hidden-import",
         "keyring.backends.macOS",
         "--hidden-import",

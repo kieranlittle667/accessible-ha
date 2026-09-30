@@ -159,7 +159,9 @@ class MainFrame(wx.Frame):
         bar = wx.MenuBar()
         application = wx.Menu()
         connect = application.Append(-1, "Connect to Home Assistant...\tCtrl+Shift+C")
-        refresh_shortcut = "Cmd+R" if self._is_macos() else "F5"
+        # wx maps Ctrl to Command on macOS. "Cmd" is not a recognised
+        # accelerator modifier and leaves a bare R, stealing list type-ahead.
+        refresh_shortcut = "Ctrl+R" if self._is_macos() else "F5"
         self.refresh_menu_item = application.Append(-1, f"Refresh\t{refresh_shortcut}")
         application.AppendSeparator()
         exit_item = application.Append(wx.ID_EXIT, "Exit\tAlt+X")

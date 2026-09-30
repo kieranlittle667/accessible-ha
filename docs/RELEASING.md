@@ -31,7 +31,12 @@ assets lack their complete license texts. Either coordinate a backed-up history
 and asset cleanup or publish a fresh reviewed repository. Do not force-push or
 change visibility as an ordinary release step. Also review branch protection,
 private vulnerability reporting and security scanning availability. At the
-2026-09-14 audit, `main` was unprotected and no release environments were set.
+2026-09-30 audit, the private repository's branch-protection API required a
+plan upgrade or public visibility, and no release environments were configured.
+The private-reporting endpoint returned 404. GitHub private vulnerability
+reporting is the chosen reporting route: enable it when making the repo public
+and check that **Security > Report a vulnerability** works for a non-maintainer.
+See [the current release checklist](SECURITY_AUDIT_2026-09-30.md).
 
 ## Signing key custody
 
@@ -79,9 +84,12 @@ beside the compromised key does not revoke it in already installed apps.
 
 Tags are exactly `vMAJOR.MINOR.PATCH`. Keep `pyproject.toml` and
 `src/accessible_ha/__init__.py` in sync and update version-specific build tests.
-Use Python 3.12 with the constrained release dependencies:
+Use Python **3.14.7**, as pinned in `.python-version`, for release builds.
+Python 3.12 or newer remains supported for source development. Install the
+constrained release dependencies:
 
 ```powershell
+python -m pip install --upgrade "pip==26.2.1"
 python -m pip install -c requirements-release.txt -e ".[dev,audit]"
 python -m pytest -q
 python -m pip check
@@ -100,6 +108,9 @@ On Windows, run `python scripts/build-windows-app.py`; the output is
 Mac builds fail if code signing or strict signature verification fails.
 Build scripts include application notices and dependency license metadata,
 including cryptography's Apache/BSD license texts.
+They also copy the pinned CPython licence and third-party notices. Update those
+files when changing `.python-version`, and inspect the final archives for native
+dependency notices and any corresponding-source requirements.
 
 GitHub **Release Builds** requires a version-matching tag whose commit is an
 ancestor of `origin/main`. Manual dispatch must select that tag. It tests and
@@ -107,9 +118,10 @@ builds Windows x86_64 on `windows-2025`, Mac arm64 on `macos-15`, and Mac Intel
 x86_64 on `macos-15-intel`. It verifies the
 actual architecture, and uploads ZIPs plus an informational
 `build-provenance.json` containing commit, platform, Python and dependency
-versions. That JSON is not a cryptographic attestation. Workflow actions use
+versions, including the loaded wxPython/wxWidgets runtime. That JSON is not a cryptographic attestation. Workflow actions use
 pinned commits, read-only repository permissions and no persisted checkout
-credentials. CI runs dependency advisories and a high-severity Bandit gate.
+credentials. CI and release builds run dependency advisories and a high-severity
+Bandit gate. Release checks run before importing the Mac signing credentials.
 
 Mac builds use these existing repository secrets:
 

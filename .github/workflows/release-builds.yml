@@ -48,10 +48,19 @@ jobs:
       - name: Install package
         run: |
           python -m pip install --upgrade "pip==26.2.1" "setuptools==84.0.0"
-          python -m pip install -c requirements-release.txt -e ".[dev]"
+          python -m pip install -c requirements-release.txt -e ".[dev,audit]"
 
       - name: Run tests
         run: python -m pytest -q --tb=short
+
+      - name: Check installed dependencies
+        run: python -m pip check
+
+      - name: Check dependency advisories
+        run: python -m pip_audit --skip-editable
+
+      - name: Check high-severity Python security findings
+        run: python -m bandit -r src scripts -lll
 
       - name: Check build architecture
         env:
@@ -136,10 +145,19 @@ jobs:
       - name: Install package
         run: |
           python -m pip install --upgrade "pip==26.2.1" "setuptools==84.0.0"
-          python -m pip install -c requirements-release.txt -e ".[dev]"
+          python -m pip install -c requirements-release.txt -e ".[dev,audit]"
 
       - name: Run tests
         run: python -m pytest -q --tb=short
+
+      - name: Check installed dependencies
+        run: python -m pip check
+
+      - name: Check dependency advisories
+        run: python -m pip_audit --skip-editable
+
+      - name: Check high-severity Python security findings
+        run: python -m bandit -r src scripts -lll
 
       - name: Check build architecture
         run: python -c "import platform; assert platform.machine().lower() in ('amd64', 'x86_64')"

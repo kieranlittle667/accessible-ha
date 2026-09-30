@@ -12,7 +12,8 @@ from pathlib import Path
 
 
 APP_NAME = "accessible-ha"
-NOTICE_FILES = ("LICENSE", "PRIVACY.md", "THIRD_PARTY_NOTICES.md")
+NOTICE_FILES = ("LICENSE", "PRIVACY.md", "THIRD_PARTY_NOTICES.md",
+                "PYTHON-LICENSE.txt", "PYTHON-THIRD-PARTY.txt")
 
 
 def remove_readonly(function, path, error) -> None:
@@ -60,6 +61,8 @@ def main() -> None:
         "--copy-metadata", "websocket-client",
         "--copy-metadata", "cffi",
         "--copy-metadata", "cryptography",
+        "--recursive-copy-metadata", "keyring",
+        "--copy-metadata", "pywin32-ctypes",
         "--copy-metadata", "pyinstaller",
         "--hidden-import",
         "keyring.backends.Windows",

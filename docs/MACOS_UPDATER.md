@@ -138,3 +138,10 @@ Version 0.2.3 also pins Python 3.14.7 for all release platforms and verifies the
 interpreter before building. The v0.2.2 artifacts used Python 3.12.10 because
 newer 3.12 Windows/Mac Actions binaries were unavailable; those artifacts were
 not published. All three platform CI jobs now include packaged demo startup.
+
+## Local Network and Keychain prompts
+
+The local signing certificate doesn't guarantee that macOS will remember Local
+Network permission across builds. Keychain prompts and Gatekeeper warnings are
+separate checks. See [Mac permissions](MACOS_PERMISSIONS.md) for troubleshooting,
+the Terminal option for personal use, and the limits of free signing.
