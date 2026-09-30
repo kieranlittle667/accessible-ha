@@ -11,10 +11,11 @@ already have been fixed.
 Please do not open a public issue for a suspected vulnerability or include
 Home Assistant tokens, server addresses, logs, or household data in a report.
 
-Use GitHub's **Report a vulnerability** link on the repository's Security tab
-when private vulnerability reporting is enabled. Until that facility is
-enabled, contact the maintainer privately through the contact method listed on
-the GitHub profile at <https://github.com/kieranlittle667>.
+Once the repo is public, use GitHub's **Report a vulnerability** link on its
+**Security** tab. GitHub private vulnerability reporting is the chosen reporting
+route and must be enabled and checked as part of making the repo public. The
+repo is still private as of 30 September 2026, so this route isn't available
+to the public yet. Please don't put a vulnerability in a public issue.
 
 Include the affected version and platform, reproduction steps, impact, and any
 suggested remediation. Remove secrets and personal data from screenshots and
@@ -23,7 +24,7 @@ coordinate disclosure after a fix is available.
 
 ## Security boundaries
 
-Version 0.2.1 and later require signed update metadata and exact package hashes
+Published version 0.2.3 and later require signed update metadata and exact package hashes
 on Windows and macOS. The private Ed25519 key stays in the maintainer's native
 credential vault, outside GitHub. There is no unsigned-install override. This
 protects update authenticity against a changed feed, URL or package, assuming
@@ -48,6 +49,8 @@ not a sandbox against malware or another process running as the same user.
 Native library vulnerabilities, a compromised dependency/build system, signing
 key theft and malicious authorized HA actions remain relevant threats.
 
-The [2026-09-14 security audit](docs/SECURITY_AUDIT_2026-09-14.md) records scope,
-fixes, automated evidence and remaining operational limitations. It is a code
-review and test report, not independent certification or a promise of zero bugs.
+The [30 September release audit](docs/SECURITY_AUDIT_2026-09-30.md) records the
+latest checks and remaining release work. The
+[earlier audit](docs/SECURITY_AUDIT_2026-09-14.md) covers the signed-updater changes.
+These are code review and test reports, not independent certification or a
+promise of zero bugs.

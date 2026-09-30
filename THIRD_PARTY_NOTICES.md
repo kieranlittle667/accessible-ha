@@ -42,3 +42,23 @@ reviewed during the release audit described in `docs/RELEASING.md`.
 Home Assistant and associated marks belong to their respective owners.
 accessible-ha is an independent project and is not affiliated with or
 endorsed by the Open Home Foundation or Nabu Casa.
+
+## Python and bundled dependency notices
+
+The package builders include `PYTHON-LICENSE.txt` and `PYTHON-THIRD-PARTY.txt`.
+These are unmodified copies of `LICENSE` and `Doc/license.rst` from
+[CPython v3.14.7](https://github.com/python/cpython/tree/v3.14.7), matching the
+release runtime in `.python-version`. Update them when changing that runtime.
+The second file keeps the upstream reStructuredText format and includes
+Python's third-party acknowledgements.
+
+Keyring's dependency metadata is collected recursively. Windows additionally
+includes pywin32-ctypes metadata; Mac builds include both Cocoa and PyObjC core
+metadata through recursive collection. These carry the licence files provided
+by those packages. A dependency inventory is still needed to check native
+components whose notices or source obligations aren't covered by wheel metadata.
+
+The older release archives and DLLs in Git history weren't changed by this
+packaging fix. Their notices and any corresponding-source requirements must be
+reviewed before exposing those downloads publicly. See the
+[public-release audit](docs/SECURITY_AUDIT_2026-09-30.md).

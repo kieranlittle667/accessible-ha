@@ -22,7 +22,8 @@ or screenshots.
 
 ## Development setup
 
-Python 3.12 or newer is required. From the repository root:
+Python 3.12 or newer is required for source development. CI and release builds
+use Python 3.14.7 from `.python-version`. From the repository root:
 
 ```powershell
 python -m venv .venv
@@ -203,4 +204,4 @@ Run `python -m pytest -q`, `python -m pip_audit --skip-editable`, and
 release constraints. Review lower-severity static findings too; a passing gate
 is not a substitute for reviewing network, filesystem and credential boundaries.
 See [the release procedure](docs/RELEASING.md) and
-[the security audit](docs/SECURITY_AUDIT_2026-09-14.md).
+[the current release audit](docs/SECURITY_AUDIT_2026-09-30.md).

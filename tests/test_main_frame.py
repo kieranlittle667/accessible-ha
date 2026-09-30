@@ -324,8 +324,10 @@ class MainFrameTests(unittest.TestCase):
     def test_macos_refresh_uses_command_r_accelerator(self) -> None:
         with patch("accessible_ha.gui.main_frame.platform.system", return_value="Darwin"):
             frame = MainFrame(DemoEntityController(), self.config)
-            self.assertIn("Cmd+R", frame.refresh_menu_item.GetItemLabel())
-            self.assertNotIn("F5", frame.refresh_menu_item.GetItemLabel())
+            accelerator = frame.refresh_menu_item.GetAccel()
+            self.assertIsNotNone(accelerator)
+            self.assertEqual(accelerator.GetKeyCode(), ord("R"))
+            self.assertEqual(accelerator.GetFlags(), wx.ACCEL_CTRL)
             frame.Destroy()
 
     def test_non_macos_refresh_keeps_f5_accelerator(self) -> None:
@@ -334,6 +336,27 @@ class MainFrameTests(unittest.TestCase):
             self.assertIn("F5", frame.refresh_menu_item.GetItemLabel())
             self.assertNotIn("Cmd+R", frame.refresh_menu_item.GetItemLabel())
             frame.Destroy()
+
+    def test_plain_r_remains_typeahead_in_both_macos_lists(self) -> None:
+        with patch("accessible_ha.gui.main_frame.platform.system", return_value="Darwin"):
+            frame = MainFrame(DemoEntityController(), self.config)
+            self.addCleanup(frame.Destroy)
+            for target in (frame.views, frame.item_list):
+                with self.subTest(list_name=target.GetName()):
+                    target.Set(["Alpha", "Radio", "Remote"])
+                    event = Mock()
+                    event.ControlDown.return_value = False
+                    event.MetaDown.return_value = False
+                    event.AltDown.return_value = False
+                    event.GetUnicodeKey.return_value = ord("r")
+                    with patch.object(frame, "refresh_views"), patch.object(frame, "on_selection"), \
+                            patch.object(frame, "_request_auto_refresh"), patch.object(frame, "_update_auto_refresh"):
+                        self.assertTrue(frame._handle_typeahead_key(event, target))
+                        self.assertEqual(target.GetStringSelection(), "Radio")
+                        self.assertTrue(frame._handle_typeahead_key(event, target))
+                        self.assertEqual(target.GetStringSelection(), "Remote")
+                        event.MetaDown.return_value = True
+                        self.assertFalse(frame._handle_typeahead_key(event, target))
 
     def test_typeahead_prefix_does_not_carry_between_lists(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
