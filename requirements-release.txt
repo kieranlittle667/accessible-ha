@@ -2,15 +2,15 @@
 # Install with: python -m pip install -c requirements-release.txt -e ".[dev]"
 keyring==25.7.0
 pyobjc-framework-Cocoa==12.2.2; sys_platform == "darwin"
-prismatoid==0.18.2
+prismatoid==0.18.3
 websocket-client==1.9.2
-wxPython==4.3.1
+wxPython==4.3.2
 pytest==9.1.1
 pyinstaller==6.22.3
 pyinstaller-hooks-contrib==2026.8
 setuptools==84.2.0
 
-cryptography==50.0.1
+cryptography==50.0.2
 bandit==1.9.4
 pip-audit==2.10.1
 # Reject runner-provided CA bundles affected by PYSEC-2026-4320.
