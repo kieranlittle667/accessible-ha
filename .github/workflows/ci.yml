@@ -43,7 +43,7 @@ jobs:
 
       - name: Install package
         run: |
-          python -m pip install --upgrade "pip==26.2.1" "setuptools==84.0.0"
+          python -m pip install --upgrade -c requirements-release.txt "pip==26.2.1" setuptools certifi
           python -m pip install -c requirements-release.txt -e ".[dev,audit]"
 
       - name: Run tests
