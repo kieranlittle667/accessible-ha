@@ -8,8 +8,10 @@ wxPython==4.3.1
 pytest==9.1.1
 pyinstaller==6.22.3
 pyinstaller-hooks-contrib==2026.7
-setuptools==84.0.0
+setuptools==84.2.0
 
 cryptography==50.0.1
 bandit==1.9.4
 pip-audit==2.10.1
+# Reject runner-provided CA bundles affected by PYSEC-2026-4320.
+certifi==2026.10.19
