@@ -1,4 +1,4 @@
-# Direct dependencies and release tools checked against PyPI on 2026-09-14.
+# Constrained runtime, build and audit dependencies; updated for release 0.2.4.
 # Install with: python -m pip install -c requirements-release.txt -e ".[dev]"
 keyring==25.7.0
 pyobjc-framework-Cocoa==12.2.2; sys_platform == "darwin"

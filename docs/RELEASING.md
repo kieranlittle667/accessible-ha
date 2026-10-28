@@ -89,7 +89,7 @@ Python 3.12 or newer remains supported for source development. Install the
 constrained release dependencies:
 
 ```powershell
-python -m pip install --upgrade "pip==26.2.1"
+python -m pip install --upgrade -c requirements-release.txt "pip==26.2.1" setuptools certifi
 python -m pip install -c requirements-release.txt -e ".[dev,audit]"
 python -m pytest -q
 python -m pip check
