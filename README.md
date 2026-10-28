@@ -160,12 +160,10 @@ For sample data without restoring a saved connection or automatically checking
 for updates, run `python -m accessible_ha --demo`. Explicit connection and
 update commands still work in demo mode.
 
-The release constraints already use **wxPython 4.3.1 with wxWidgets 3.3.3**.
-These were the latest wxPython and wxWidgets development releases checked on
-30 September 2026. wxWidgets 3.2.11 is the separate stable branch. wxPython
-4.3 uses the newer 3.3 series, so we get its fixes without building a separate
-copy of wxWidgets. [wxPython release notes](https://wxpython.org/news/) explain
-the change. The toolkit upgrade still needs real VoiceOver testing.
+The release constraints use **wxPython 4.3.2 with wxWidgets 3.3.4**.
+wxPython 4.3 uses the newer wxWidgets 3.3 series, so we get its fixes without
+building a separate copy of wxWidgets. [wxPython release notes](https://wxpython.org/news/)
+explain the change. The toolkit upgrade still needs real VoiceOver testing.
 
 ## Tests and builds
 
