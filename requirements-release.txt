@@ -8,7 +8,7 @@ wxPython==4.3.2
 pytest==9.2.0
 pyinstaller==6.22.3
 pyinstaller-hooks-contrib==2026.8
-setuptools==84.2.0
+setuptools==84.2.1
 
 cryptography==50.0.2
 bandit==1.9.4
