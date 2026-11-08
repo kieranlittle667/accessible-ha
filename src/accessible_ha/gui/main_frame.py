@@ -125,6 +125,8 @@ class MainFrame(wx.Frame):
 
     def activate_initial_focus(self) -> None:
         """Focus a real child after the native top-level window is visible."""
+        if self.closing:
+            return
         self.Raise()
         self.views.SetFocus()
 
@@ -863,13 +865,16 @@ class MainFrame(wx.Frame):
         self._save_favourite_entities()
 
     def announce_after_focus(self, message: str) -> None:
+        if self.closing:
+            return
         if self.pending_announcement is not None:
             self.pending_announcement.Stop()
         self.pending_announcement = wx.CallLater(650, self._announce, message)
 
     def _announce(self, message: str) -> None:
         self.pending_announcement = None
-        self.speech.speak(message, interrupt=True)
+        if not self.closing:
+            self.speech.speak(message, interrupt=True)
 
     def on_refresh(self, _event: wx.CommandEvent) -> None:
         view = self.current_view()
@@ -887,7 +892,11 @@ class MainFrame(wx.Frame):
         self.status_bar.SetStatusText(f"{view} refreshed.")
 
     def _update_auto_refresh(self) -> None:
-        if isinstance(self.controller, LiveEntityController) and not self.IsIconized():
+        if (
+            not self.closing
+            and isinstance(self.controller, LiveEntityController)
+            and not self.IsIconized()
+        ):
             self.auto_refresh_timer.Start(AUTO_REFRESH_INTERVAL_MS)
         else:
             self.auto_refresh_timer.Stop()
@@ -906,6 +915,8 @@ class MainFrame(wx.Frame):
     def _request_auto_refresh(
         self, queue_if_busy: bool = False, manual: bool = False
     ) -> None:
+        if self.closing:
+            return
         if not isinstance(self.controller, LiveEntityController):
             self.auto_refresh_timer.Stop()
             return
@@ -1305,7 +1316,10 @@ class MainFrame(wx.Frame):
             self,
         )
 
-    def on_close(self, event: wx.CloseEvent) -> None:
+    def _shutdown(self) -> None:
+        """Release event sources before native window destruction is queued."""
+        if self.closing:
+            return
         self.closing = True
         self.auto_refresh_timer.Stop()
         self.update_check_timer.Stop()
@@ -1316,4 +1330,11 @@ class MainFrame(wx.Frame):
             self.pending_announcement.Stop()
             self.pending_announcement = None
         self.speech.shutdown()
+
+    def Destroy(self) -> bool:
+        self._shutdown()
+        return super().Destroy()
+
+    def on_close(self, event: wx.CloseEvent) -> None:
+        self._shutdown()
         event.Skip()
