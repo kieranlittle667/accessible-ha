@@ -20,8 +20,15 @@ class MainFrameTests(unittest.TestCase):
     def setUp(self) -> None:
         self.config = MemoryConfig()
 
+    def _destroy_frame(self, frame: MainFrame) -> None:
+        if frame:
+            frame.Destroy()
+        self.app.ProcessPendingEvents()
+        self.app.ProcessIdle()
+
     def test_main_navigation_uses_views_and_items_lists(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         self.assertEqual(frame.views.GetString(0), "Logbook")
         self.assertIn("Lights", frame.views.GetStrings())
         self.assertNotIn("System", frame.views.GetStrings())
@@ -35,12 +42,14 @@ class MainFrameTests(unittest.TestCase):
 
     def test_logbook_is_initial_view_and_contains_activity_entries(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         self.assertIsInstance(frame.selected_item(), ActivityEntry)
         self.assertEqual(frame.current_view(), "Logbook")
         frame.Destroy()
 
     def test_blank_startup_has_no_demo_entities(self) -> None:
         frame = MainFrame(BlankEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         self.assertEqual(frame.status_bar.GetStatusText(1), "Instance: Not connected")
         self.assertEqual(frame.item_list.GetCount(), 0)
         self.assertEqual(frame.entity_collection.all(), [])
@@ -49,16 +58,19 @@ class MainFrameTests(unittest.TestCase):
 
     def test_views_can_be_reordered_and_restored(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         frame.views.SetSelection(0)
         frame.move_selected_view(1)
         self.assertEqual(frame.views.GetString(1), "Logbook")
         frame.Destroy()
         restored = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, restored)
         self.assertEqual(restored.views.GetString(1), "Logbook")
         restored.Destroy()
 
     def test_rebuilding_views_reuses_native_menu_ids(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         original_ids = [int(item_id) for item_id in frame.view_menu_ids]
 
         for _ in range(100):
@@ -70,10 +82,12 @@ class MainFrameTests(unittest.TestCase):
 
     def test_favourite_choice_is_saved_and_restored(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         entity = frame.entity_collection.in_domains("fan")[0]
         frame.set_favourite(entity, True)
         frame.Destroy()
         restored = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, restored)
         self.assertIn("Bedroom fan", [item.name for item in restored.entity_collection.favorites()])
         restored.Destroy()
 
@@ -82,6 +96,7 @@ class MainFrameTests(unittest.TestCase):
         controller = LiveEntityController(client)
         controller.refresh()
         frame = MainFrame(controller, self.config)
+        self.addCleanup(self._destroy_frame, frame)
         frame.go_to_view(frame.view_order.index("Logbook"))
         self.assertTrue(frame.auto_refresh_timer.IsRunning())
         self.assertEqual(frame.auto_refresh_timer.GetInterval(), 10_000)
@@ -97,6 +112,7 @@ class MainFrameTests(unittest.TestCase):
         controller = LiveEntityController(client)
         controller.refresh()
         frame = MainFrame(controller, self.config)
+        self.addCleanup(self._destroy_frame, frame)
         controller.refresh_activity = Mock()
         frame.on_auto_refresh_timer(None)
         thread.assert_called_once()
@@ -111,6 +127,7 @@ class MainFrameTests(unittest.TestCase):
         controller = LiveEntityController(client)
         controller.refresh()
         frame = MainFrame(controller, self.config)
+        self.addCleanup(self._destroy_frame, frame)
         frame.go_to_view(frame.view_order.index("All entities"))
         controller.refresh = Mock()
 
@@ -128,6 +145,7 @@ class MainFrameTests(unittest.TestCase):
         controller = LiveEntityController(DummyClient())
         controller.refresh()
         frame = MainFrame(controller, self.config)
+        self.addCleanup(self._destroy_frame, frame)
         controller.refresh_activity = Mock()
 
         frame.on_refresh(None)
@@ -143,6 +161,7 @@ class MainFrameTests(unittest.TestCase):
         controller = LiveEntityController(DummyClient())
         controller.refresh()
         frame = MainFrame(controller, self.config)
+        self.addCleanup(self._destroy_frame, frame)
 
         frame.on_auto_refresh_timer(None)
         frame.on_refresh(None)
@@ -168,6 +187,7 @@ class MainFrameTests(unittest.TestCase):
         controller = LiveEntityController(client)
         controller.refresh()
         frame = MainFrame(controller, self.config)
+        self.addCleanup(self._destroy_frame, frame)
         client._logbook_entries = [new, old]
 
         controller.refresh_activity()
@@ -181,6 +201,7 @@ class MainFrameTests(unittest.TestCase):
         controller = LiveEntityController(DummyClient())
         controller.refresh()
         frame = MainFrame(controller, self.config)
+        self.addCleanup(self._destroy_frame, frame)
         frame.refresh_views()
 
         with (
@@ -199,6 +220,7 @@ class MainFrameTests(unittest.TestCase):
         controller = LiveEntityController(DummyClient())
         controller.refresh()
         frame = MainFrame(controller, self.config)
+        self.addCleanup(self._destroy_frame, frame)
         iconize = Mock()
         iconize.IsIconized.return_value = True
 
@@ -217,6 +239,7 @@ class MainFrameTests(unittest.TestCase):
         controller = LiveEntityController(DummyClient())
         controller.refresh()
         frame = MainFrame(controller, self.config)
+        self.addCleanup(self._destroy_frame, frame)
         controller.refresh_activity = Mock(side_effect=RuntimeError("unexpected response"))
         frame.auto_refresh_in_progress = True
 
@@ -242,6 +265,7 @@ class MainFrameTests(unittest.TestCase):
         controller.refresh()
         controller.activity()
         frame = MainFrame(controller, self.config)
+        self.addCleanup(self._destroy_frame, frame)
         frame.go_to_view(frame.view_order.index("Logbook"))
         frame.item_list.SetSelection(0)
         client._logbook_entries = [newer, selected, older]
@@ -252,6 +276,7 @@ class MainFrameTests(unittest.TestCase):
 
     def test_item_typeahead_accumulates_letters_for_prefix_navigation(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         frame.item_list.Set(["Alpha", "Met Office", "Thermostat"])
         frame._select_by_typeahead(frame.item_list, "m", now=1.0)
         frame._select_by_typeahead(frame.item_list, "e", now=1.1)
@@ -261,6 +286,7 @@ class MainFrameTests(unittest.TestCase):
 
     def test_repeated_single_letter_cycles_matching_items(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         frame.item_list.Set(["Map", "Met Office", "Music", "Thermostat"])
         frame._select_by_typeahead(frame.item_list, "m", now=1.0)
         self.assertEqual(frame.item_list.GetStringSelection(), "Map")
@@ -274,6 +300,7 @@ class MainFrameTests(unittest.TestCase):
 
     def test_home_moves_to_top_of_views_and_items(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         frame.views.SetSelection(2)
         view_home = Mock()
         view_home.GetKeyCode.return_value = wx.WXK_HOME
@@ -290,6 +317,7 @@ class MainFrameTests(unittest.TestCase):
     def test_macos_option_up_down_moves_within_list_without_reordering_views(self) -> None:
         with patch("accessible_ha.gui.main_frame.platform.system", return_value="Darwin"):
             frame = MainFrame(DemoEntityController(), self.config)
+            self.addCleanup(self._destroy_frame, frame)
             self.assertNotIn("Alt+Up", frame.move_up_menu_item.GetItemLabel())
             self.assertNotIn("Alt+Down", frame.move_down_menu_item.GetItemLabel())
             original_order = list(frame.view_order)
@@ -317,6 +345,7 @@ class MainFrameTests(unittest.TestCase):
     def test_non_macos_keeps_view_reorder_accelerators(self) -> None:
         with patch("accessible_ha.gui.main_frame.platform.system", return_value="Windows"):
             frame = MainFrame(DemoEntityController(), self.config)
+            self.addCleanup(self._destroy_frame, frame)
             self.assertIn("Alt+Up", frame.move_up_menu_item.GetItemLabel())
             self.assertIn("Alt+Down", frame.move_down_menu_item.GetItemLabel())
             frame.Destroy()
@@ -324,6 +353,7 @@ class MainFrameTests(unittest.TestCase):
     def test_macos_refresh_uses_command_r_accelerator(self) -> None:
         with patch("accessible_ha.gui.main_frame.platform.system", return_value="Darwin"):
             frame = MainFrame(DemoEntityController(), self.config)
+            self.addCleanup(self._destroy_frame, frame)
             accelerator = frame.refresh_menu_item.GetAccel()
             self.assertIsNotNone(accelerator)
             self.assertEqual(accelerator.GetKeyCode(), ord("R"))
@@ -333,6 +363,7 @@ class MainFrameTests(unittest.TestCase):
     def test_non_macos_refresh_keeps_f5_accelerator(self) -> None:
         with patch("accessible_ha.gui.main_frame.platform.system", return_value="Windows"):
             frame = MainFrame(DemoEntityController(), self.config)
+            self.addCleanup(self._destroy_frame, frame)
             self.assertIn("F5", frame.refresh_menu_item.GetItemLabel())
             self.assertNotIn("Cmd+R", frame.refresh_menu_item.GetItemLabel())
             frame.Destroy()
@@ -340,7 +371,7 @@ class MainFrameTests(unittest.TestCase):
     def test_plain_r_remains_typeahead_in_both_macos_lists(self) -> None:
         with patch("accessible_ha.gui.main_frame.platform.system", return_value="Darwin"):
             frame = MainFrame(DemoEntityController(), self.config)
-            self.addCleanup(frame.Destroy)
+            self.addCleanup(self._destroy_frame, frame)
             for target in (frame.views, frame.item_list):
                 with self.subTest(list_name=target.GetName()):
                     target.Set(["Alpha", "Radio", "Remote"])
@@ -360,6 +391,7 @@ class MainFrameTests(unittest.TestCase):
 
     def test_typeahead_prefix_does_not_carry_between_lists(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         frame.views.Set(["Media players"])
         frame._select_by_typeahead(frame.views, "m", now=1.0)
         frame.item_list.Set(["Met Office"])
@@ -370,6 +402,7 @@ class MainFrameTests(unittest.TestCase):
     @patch("accessible_ha.gui.main_frame.threading.Thread")
     def test_manual_update_check_runs_network_work_in_background(self, thread) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         frame.on_check_for_updates(None)
         self.assertTrue(frame.update_check_in_progress)
         self.assertEqual(thread.call_args.kwargs["args"], (True,))
@@ -379,6 +412,7 @@ class MainFrameTests(unittest.TestCase):
 
     def test_manual_update_check_reports_current_version(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         release = Release("v0.1.8", "https://example.test", "notes", ())
         frame.update_check_in_progress = True
         with patch("accessible_ha.gui.main_frame.wx.MessageBox") as message:
@@ -390,6 +424,7 @@ class MainFrameTests(unittest.TestCase):
 
     def test_new_release_opens_update_available_flow(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         release = Release(
             "v99.0.0",
             "https://example.test/release",
@@ -403,6 +438,7 @@ class MainFrameTests(unittest.TestCase):
 
     def test_primary_action_executes_first_operating_action_without_dialog(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         entity = frame.entity_collection.in_domains("light")[0]
         frame.items = [entity]
         frame.item_list.Set([entity.spoken_label()])
@@ -414,6 +450,7 @@ class MainFrameTests(unittest.TestCase):
 
     def test_secondary_action_opens_first_adjustable_control(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         entity = frame.entity_collection.in_domains("media_player")[0]
         frame.items = [entity]
         frame.item_list.Set([entity.spoken_label()])
@@ -426,6 +463,7 @@ class MainFrameTests(unittest.TestCase):
 
     def test_actions_menu_reflects_selected_entity_actions(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         entity = frame.entity_collection.in_domains("media_player")[0]
         frame.items = [entity]
         frame.item_list.Set([entity.spoken_label()])
@@ -438,6 +476,7 @@ class MainFrameTests(unittest.TestCase):
 
     def test_actions_menu_disables_secondary_action_for_logbook_entry(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         frame.go_to_view(frame.view_order.index("Logbook"))
         frame.on_selection(None)
         self.assertEqual(frame.primary_menu_item.GetItemLabelText(), "View details")
@@ -447,6 +486,7 @@ class MainFrameTests(unittest.TestCase):
 
     def test_shift_enter_uses_secondary_and_space_uses_primary(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         with (
             patch.object(frame, "on_secondary_action") as secondary,
             patch.object(frame, "on_primary_action") as primary,
@@ -466,6 +506,7 @@ class MainFrameTests(unittest.TestCase):
 
     def test_shift_f10_and_applications_key_open_more_actions(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         with patch.object(frame, "on_item_context_menu") as context:
             shifted_f10 = Mock()
             shifted_f10.GetKeyCode.return_value = wx.WXK_F10
@@ -481,6 +522,7 @@ class MainFrameTests(unittest.TestCase):
     def test_macos_more_actions_uses_context_menu_copy(self) -> None:
         with patch("accessible_ha.gui.main_frame.platform.system", return_value="Darwin"):
             frame = MainFrame(DemoEntityController(), self.config)
+            self.addCleanup(self._destroy_frame, frame)
             entity = frame.entity_collection.in_domains("light")[0]
             frame.items = [entity]
             frame.item_list.Set([entity.spoken_label()])
@@ -494,6 +536,7 @@ class MainFrameTests(unittest.TestCase):
     def test_macos_option_m_opens_more_actions(self) -> None:
         with patch("accessible_ha.gui.main_frame.platform.system", return_value="Darwin"):
             frame = MainFrame(DemoEntityController(), self.config)
+            self.addCleanup(self._destroy_frame, frame)
             with patch.object(frame, "on_item_context_menu") as context:
                 event = Mock()
                 event.GetKeyCode.return_value = ord("M")
@@ -507,6 +550,7 @@ class MainFrameTests(unittest.TestCase):
 
     def test_macos_context_menu_bridge_is_refreshed_with_action_menu(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         frame.macos_context_menu = Mock()
         frame.update_action_menu()
         frame.macos_context_menu.refresh.assert_called_once_with()
@@ -514,6 +558,7 @@ class MainFrameTests(unittest.TestCase):
 
     def test_context_menu_uses_event_position_for_pointer_invocation(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         entity = frame.entity_collection.in_domains("light")[0]
         frame.items = [entity]
         frame.item_list.Set([entity.spoken_label()])
@@ -530,6 +575,7 @@ class MainFrameTests(unittest.TestCase):
 
     def test_context_menu_has_keyboard_position_without_pointer_event(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         entity = frame.entity_collection.in_domains("light")[0]
         frame.items = [entity]
         frame.item_list.Set([entity.spoken_label()])
@@ -541,6 +587,7 @@ class MainFrameTests(unittest.TestCase):
 
     def test_entity_domain_view_is_alphabetical_and_can_be_hidden(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         frame.go_to_view(frame.view_order.index("Lights"))
         names = [item.name for item in frame.items]
         self.assertEqual(names, sorted(names, key=str.casefold))
@@ -550,11 +597,80 @@ class MainFrameTests(unittest.TestCase):
         self.assertNotIn("Fans", frame.views.GetStrings())
         frame.Destroy()
         restored = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, restored)
         self.assertNotIn("Fans", restored.views.GetStrings())
         restored.Destroy()
 
+
+    def test_direct_destroy_stops_event_sources_before_native_destruction(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
+        frame.auto_refresh_timer.Start(10_000)
+        frame.update_check_timer.Start(10_000)
+        frame.announce_after_focus("Pending announcement")
+        announcement = frame.pending_announcement
+        frame.global_hotkey_registered = True
+
+        with (
+            patch.object(wx.Frame, "Destroy", return_value=True) as destroy,
+            patch.object(frame, "UnregisterHotKey") as unregister,
+            patch.object(frame.speech, "shutdown") as shutdown,
+        ):
+            self.assertTrue(frame.Destroy())
+            self.assertTrue(frame.closing)
+            self.assertFalse(frame.auto_refresh_timer.IsRunning())
+            self.assertFalse(frame.update_check_timer.IsRunning())
+            self.assertFalse(announcement.IsRunning())
+            self.assertIsNone(frame.pending_announcement)
+            self.assertFalse(frame.global_hotkey_registered)
+            frame.on_close(Mock())
+            unregister.assert_called_once_with(frame.global_hotkey_id)
+            shutdown.assert_called_once_with()
+            destroy.assert_called_once_with()
+
+    def test_late_callbacks_do_not_restart_work_after_shutdown(self) -> None:
+        controller = LiveEntityController(DummyClient())
+        controller.refresh()
+        frame = MainFrame(controller, self.config)
+        self.addCleanup(self._destroy_frame, frame)
+        frame._shutdown()
+
+        with (
+            patch("accessible_ha.gui.main_frame.threading.Thread") as thread,
+            patch("accessible_ha.gui.main_frame.wx.CallLater") as call_later,
+            patch.object(frame, "Raise") as raise_window,
+            patch.object(frame.speech, "speak") as speak,
+        ):
+            frame._update_auto_refresh()
+            frame.on_auto_refresh_timer(None)
+            frame.on_update_check_timer(None)
+            frame.activate_initial_focus()
+            frame.announce_after_focus("Too late")
+            frame._announce("Already queued")
+        self.assertFalse(frame.auto_refresh_timer.IsRunning())
+        thread.assert_not_called()
+        call_later.assert_not_called()
+        raise_window.assert_not_called()
+        speak.assert_not_called()
+
+    def test_destroyed_frames_leave_no_timer_work_for_next_event_pump(self) -> None:
+        with patch("accessible_ha.gui.main_frame.threading.Thread") as thread:
+            for _ in range(3):
+                controller = LiveEntityController(DummyClient())
+                controller.refresh()
+                frame = MainFrame(controller, self.config)
+                self.addCleanup(self._destroy_frame, frame)
+                frame.auto_refresh_timer.Start(10)
+                frame.update_check_timer.Start(10)
+                frame.announce_after_focus("Cancelled on destruction")
+                frame.Destroy()
+                wx.MilliSleep(30)
+                wx.Yield()
+            thread.assert_not_called()
+
     def test_launch_focus_is_applied_to_views_list(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         frame.Show()
         frame.activate_initial_focus()
         wx.Yield()
@@ -568,6 +684,7 @@ class MainFrameTests(unittest.TestCase):
     def test_successful_connection_saves_address_without_storing_token_in_config(self) -> None:
         credentials = DummyCredentialStore()
         frame = MainFrame(DemoEntityController(), self.config, credentials)
+        self.addCleanup(self._destroy_frame, frame)
         client = DummyClient([Entity("light.hall", "Hall light", "on")])
         with (
             patch("accessible_ha.gui.main_frame.HomeAssistantRestClient", return_value=client),
@@ -588,6 +705,7 @@ class MainFrameTests(unittest.TestCase):
         self.config.Write(SAVED_INSTANCE_URL_KEY, "https://ha.example")
         credentials = DummyCredentialStore("vaulted-token")
         frame = MainFrame(DemoEntityController(), self.config, credentials)
+        self.addCleanup(self._destroy_frame, frame)
         client = DummyClient([Entity("light.hall", "Hall light", "on")])
         with (
             patch("accessible_ha.gui.main_frame.HomeAssistantRestClient", return_value=client),
@@ -603,6 +721,7 @@ class MainFrameTests(unittest.TestCase):
     def test_saved_connection_restore_starts_background_worker(self, thread) -> None:
         self.config.Write(SAVED_INSTANCE_URL_KEY, "https://ha.example")
         frame = MainFrame(DemoEntityController(), self.config, DummyCredentialStore("token"))
+        self.addCleanup(self._destroy_frame, frame)
         frame.restore_saved_connection()
         thread.assert_called_once()
         self.assertTrue(thread.call_args.kwargs["daemon"])
@@ -613,6 +732,7 @@ class MainFrameTests(unittest.TestCase):
         self.config.Write(GLOBAL_HOTKEY_KEY, "Ctrl+Alt+H")
         with patch.object(MainFrame, "RegisterHotKey", return_value=True) as register:
             frame = MainFrame(DemoEntityController(), self.config)
+            self.addCleanup(self._destroy_frame, frame)
         register.assert_called_once_with(frame.global_hotkey_id, wx.MOD_CONTROL | wx.MOD_ALT, ord("H"))
         self.assertTrue(frame.global_hotkey_registered)
         with (
@@ -632,6 +752,7 @@ class MainFrameTests(unittest.TestCase):
 
     def test_disconnected_administration_does_not_show_demo_content(self) -> None:
         frame = MainFrame(BlankEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
         with patch("accessible_ha.gui.administration.AdministrationDialog") as dialog:
             frame.on_administration(None)
         dialog.assert_not_called()
