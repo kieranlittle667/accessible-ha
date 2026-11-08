@@ -23,8 +23,7 @@ class MainFrameTests(unittest.TestCase):
     def _destroy_frame(self, frame: MainFrame) -> None:
         if frame:
             frame.Destroy()
-        self.app.ProcessPendingEvents()
-        self.app.ProcessIdle()
+        wx.Yield()
 
     def test_main_navigation_uses_views_and_items_lists(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
