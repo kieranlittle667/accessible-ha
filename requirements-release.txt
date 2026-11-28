@@ -1,7 +1,7 @@
 # Constrained runtime, build and audit dependencies; updated for release 0.2.4.
 # Install with: python -m pip install -c requirements-release.txt -e ".[dev]"
 keyring==25.7.0
-pyobjc-framework-Cocoa==12.2.2; sys_platform == "darwin"
+pyobjc-framework-Cocoa==13.0; sys_platform == "darwin"
 prismatoid==0.18.4
 websocket-client==1.9.2
 wxPython==4.3.2
@@ -14,4 +14,4 @@ cryptography==50.0.2
 bandit==1.9.4
 pip-audit==2.10.1
 # Reject runner-provided CA bundles affected by PYSEC-2026-4320.
-certifi==2026.10.23
+certifi==2026.11.20
