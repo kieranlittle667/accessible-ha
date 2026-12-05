@@ -9,6 +9,7 @@ on:
     branches:
       - main
       - macos-support
+  workflow_dispatch:
 
 jobs:
   tests:
@@ -17,10 +18,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - macos-15
-          - macos-15-intel
-          - windows-latest
+        # Mac minutes cost about six times Windows ones, so the Mac jobs run only when
+        # the workflow is started by hand. Release builds still test both.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["macos-15", "macos-15-intel", "windows-latest"]' || '["windows-latest"]') }}
 
     steps:
       - name: Check out repository

@@ -160,8 +160,11 @@ A pull request should explain:
 - anything deliberately left for later.
 
 Keep unrelated formatting and refactoring out of a behavioural change. Do not
-commit generated `build/`, `dist/` or local environment files. Allow Windows
-and macOS checks to finish before merge. Release work follows the additional
+commit generated `build/`, `dist/` or local environment files. Allow the
+Windows checks to finish before merge. The macOS checks don't run by themselves,
+to save Actions minutes: for a change that could affect macOS, choose **Actions,
+CI, Run workflow** on the branch (or `gh workflow run ci.yml --ref BRANCH`) and
+let it finish too. Release work follows the additional
 controls in [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Bug reports
