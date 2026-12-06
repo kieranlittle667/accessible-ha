@@ -159,6 +159,11 @@ also sign a single-platform test build; production releases should include both
 supported platforms. Do not sign before code signing/packaging or modify ZIPs
 afterward.
 
+   `scripts/sign-and-publish.ps1 -Tag vX.Y.Z -ExpectedCommit <hash>` does steps 5 and
+   6 for a draft release: it checks the tag commit, downloads the three ZIPs, shows
+   their hashes, then signs, uploads the manifest and publishes. It prompts for the
+   key password itself.
+
 6. Publish the reviewed ZIPs **and `accessible-ha-update.json`** on the same
    stable GitHub release. An unsigned release is not installable by the new
    updater, even if GitHub provides a matching digest. Keep a copy of the signed

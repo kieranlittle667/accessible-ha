@@ -18,7 +18,7 @@ def load_build_script():
 def test_project_version_reads_pyproject():
     module = load_build_script()
 
-    assert module.project_version(Path(__file__).resolve().parents[1]) == "0.3.0"
+    assert module.project_version(Path(__file__).resolve().parents[1]) == "0.3.1"
 
 
 def test_local_build_uses_the_stable_code_signing_identity_by_default():
