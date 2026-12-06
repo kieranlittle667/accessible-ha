@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from http.client import HTTPException
 from urllib.parse import quote
 from urllib.error import HTTPError, URLError
@@ -28,10 +29,21 @@ class _NoAuthenticatedRedirects(HTTPRedirectHandler):
 urlopen = build_opener(_NoAuthenticatedRedirects()).open
 
 
+class _TokenRejected(Exception):
+    """Internal signal: HTTP 401, which a refreshable sign-in can recover from."""
+
+
 class HomeAssistantRestClient:
-    def __init__(self, connection: ConnectionSettings, access_token: str) -> None:
+    def __init__(
+        self,
+        connection: ConnectionSettings,
+        access_token: str,
+        token_refresher: Callable[[], str] | None = None,
+    ) -> None:
         self.connection = connection
         self._access_token = access_token
+        # Browser sign-in tokens expire after 30 minutes; this fetches a new one.
+        self._token_refresher = token_refresher
 
     def states(self) -> list[Entity]:
         data = self._request("GET", "/api/states")
@@ -204,6 +216,30 @@ class HomeAssistantRestClient:
         return HomeAssistantWebSocketClient(self.connection, self._access_token).command(command)
 
     def _request(self, method: str, path: str, payload: dict[str, object] | None = None) -> object:
+        try:
+            return self._send(method, path, payload)
+        except _TokenRejected:
+            if self._token_refresher is None:
+                raise self._rejected_error() from None
+            try:
+                self._access_token = self._token_refresher()
+            except Exception as error:
+                raise HomeAssistantRequestError(
+                    "Your Home Assistant sign-in expired and could not be renewed. "
+                    "Please sign in again."
+                ) from error
+            try:
+                return self._send(method, path, payload)
+            except _TokenRejected:
+                raise self._rejected_error() from None
+
+    @staticmethod
+    def _rejected_error() -> HomeAssistantRequestError:
+        return HomeAssistantRequestError(
+            "Home Assistant rejected the token. Please check it and try again."
+        )
+
+    def _send(self, method: str, path: str, payload: dict[str, object] | None = None) -> object:
         body = json.dumps(payload).encode("utf-8") if payload is not None else None
         request = Request(
             f"{self.connection.base_url}{path}",
@@ -222,9 +258,7 @@ class HomeAssistantRestClient:
                 return json.loads(raw.decode("utf-8"))
         except HTTPError as error:
             if error.code == 401:
-                raise HomeAssistantRequestError(
-                    "Home Assistant rejected the token. Please check it and try again."
-                ) from error
+                raise _TokenRejected() from error
             raise HomeAssistantRequestError(
                 f"Home Assistant returned HTTP error {error.code}."
             ) from error

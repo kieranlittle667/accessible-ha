@@ -14,6 +14,14 @@ from accessible_ha.accessibility.speech import ScreenReaderOutput
 from accessible_ha.administration import DemoAdministrationController
 from accessible_ha.demo import BlankEntityController, DemoEntityController
 from accessible_ha.gui.settings import HotkeyValidationError, parse_global_hotkey
+from accessible_ha.homeassistant.auth import (
+    HomeAssistantOAuth,
+    LoopbackLogin,
+    OAuthCallbackError,
+    decode_stored_login,
+    encode_stored_login,
+    refresh_access_token,
+)
 from accessible_ha.homeassistant.connection import ConnectionSettings, ConnectionValidationError
 from accessible_ha.homeassistant.live_controller import LiveEntityController
 from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError, HomeAssistantRestClient
@@ -1028,11 +1036,20 @@ class MainFrame(wx.Frame):
     ) -> bool:
         try:
             token = entered_token or self.credentials.load_api_token(settings.base_url)
+            refresher = None
             if not token:
-                message = "No API token entered or stored for this Home Assistant address."
-                wx.CallAfter(self._connection_failed, message, announce)
-                return False
-            live_controller = LiveEntityController(HomeAssistantRestClient(settings, token))
+                login = decode_stored_login(self.credentials.load_refresh_token(settings.base_url))
+                if login is None:
+                    message = "No sign-in or API token is stored for this Home Assistant address."
+                    wx.CallAfter(self._connection_failed, message, announce)
+                    return False
+                client_id, refresh_token = login
+
+                def refresher() -> str:
+                    return refresh_access_token(settings, client_id, refresh_token)
+
+                token = refresher()
+            live_controller = LiveEntityController(HomeAssistantRestClient(settings, token, refresher))
             collection = live_controller.refresh()
             try:
                 live_controller.activity()
@@ -1041,6 +1058,7 @@ class MainFrame(wx.Frame):
                 pass
             if entered_token:
                 self.credentials.save_api_token(settings.base_url, entered_token)
+                self.credentials.delete_refresh_token(settings.base_url)
             wx.CallAfter(self._finish_live_connection, settings, live_controller, collection, announce)
             return True
         except Exception as error:
@@ -1108,9 +1126,35 @@ class MainFrame(wx.Frame):
         if dialog.ShowModal() == wx.ID_OK:
             settings, token = dialog.settings(), dialog.access_token()
             self.connection_in_progress = True
-            self._set_connection_status("Connecting to Home Assistant...", False)
-            threading.Thread(target=self._connect_live, args=(settings, token), daemon=True).start()
+            if dialog.use_browser:
+                self._set_connection_status("Opening your browser to sign in to Home Assistant...", True)
+                threading.Thread(target=self._browser_login_worker, args=(settings,), daemon=True).start()
+            else:
+                self._set_connection_status("Connecting to Home Assistant...", False)
+                threading.Thread(target=self._connect_live, args=(settings, token), daemon=True).start()
         dialog.Destroy()
+
+    def _browser_login_worker(self, settings: ConnectionSettings) -> None:
+        try:
+            login = LoopbackLogin()
+            configuration = login.configuration
+            oauth = HomeAssistantOAuth(settings, configuration)
+            webbrowser.open(oauth.authorization_url())
+            callback = login.wait(300, lambda: self.closing)
+            if callback is None:
+                raise OAuthCallbackError("Browser sign-in was not finished in time. Please try again.")
+            tokens = oauth.exchange_authorization_code(oauth.authorization_code_from_callback(callback))
+            refresh_token = tokens.get("refresh_token")
+            if not isinstance(refresh_token, str) or not refresh_token:
+                raise OAuthCallbackError("Home Assistant did not return a refresh token.")
+            self.credentials.save_refresh_token(
+                settings.base_url, encode_stored_login(configuration.client_id, refresh_token)
+            )
+            self.credentials.delete_api_token(settings.base_url)
+        except Exception as error:
+            wx.CallAfter(self._connection_failed, str(error), True)
+            return
+        self._connect_live(settings)
 
     def on_administration(self, _event: wx.CommandEvent) -> None:
         from accessible_ha.administration import LiveAdministrationController

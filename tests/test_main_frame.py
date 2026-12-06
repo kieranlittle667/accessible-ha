@@ -680,6 +680,23 @@ class MainFrameTests(unittest.TestCase):
             self.assertIs(focus, frame.views)
         frame.Destroy()
 
+    def test_connection_uses_stored_browser_login_when_no_api_token(self) -> None:
+        credentials = DummyCredentialStore()
+        credentials.refresh_value = '{"client_id": "http://127.0.0.1:9/", "refresh_token": "r"}'
+        frame = MainFrame(DemoEntityController(), self.config, credentials)
+        self.addCleanup(self._destroy_frame, frame)
+        client = DummyClient([Entity("light.hall", "Hall light", "on")])
+        with (
+            patch("accessible_ha.gui.main_frame.refresh_access_token", return_value="fresh") as refresh,
+            patch("accessible_ha.gui.main_frame.HomeAssistantRestClient", return_value=client) as rest,
+            patch("accessible_ha.gui.main_frame.wx.CallAfter", side_effect=lambda func, *args: func(*args)),
+        ):
+            connected = frame._connect_live(ConnectionSettings.create("https://ha.example"), announce=False)
+        self.assertTrue(connected)
+        self.assertEqual(refresh.call_args.args[1:], ("http://127.0.0.1:9/", "r"))
+        self.assertEqual(rest.call_args.args[1], "fresh")
+        self.assertTrue(callable(rest.call_args.args[2]))
+
     def test_successful_connection_saves_address_without_storing_token_in_config(self) -> None:
         credentials = DummyCredentialStore()
         frame = MainFrame(DemoEntityController(), self.config, credentials)
@@ -804,3 +821,20 @@ class DummyCredentialStore:
 
     def save_api_token(self, instance_url, token):
         self.saved_token = (instance_url, token)
+
+    refresh_value = None
+    refresh_saved = None
+    api_deleted = None
+    refresh_deleted = None
+
+    def load_refresh_token(self, instance_url):
+        return self.refresh_value
+
+    def save_refresh_token(self, instance_url, value):
+        self.refresh_saved = (instance_url, value)
+
+    def delete_api_token(self, instance_url):
+        self.api_deleted = instance_url
+
+    def delete_refresh_token(self, instance_url):
+        self.refresh_deleted = instance_url
