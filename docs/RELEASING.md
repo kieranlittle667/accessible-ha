@@ -12,9 +12,7 @@ Release packages use two independent signing mechanisms:
 
 ## Distribution and first secure installation
 
-The repository is private. Anonymous GitHub release requests return 404, so
-in-app discovery/downloads remain unavailable until a public distribution
-location is deliberately established. Never embed a GitHub token in the app.
+The repository is public and the updater uses anonymous GitHub release requests. Never embed a GitHub token in the app.
 The updater's repository and allowed download hosts are fixed in source;
 changing distribution requires a reviewed build and compatible signing tools.
 
@@ -25,8 +23,7 @@ do not rely on an older updater to establish the new trust root. A signature
 and a public key downloaded together from the same untrusted source are not
 independent verification.
 
-Before making this private repository public, review Git history and existing
-release assets. Historical commits contain former Tolk/NVDA binaries and old
+The following notes record the pre-publication audit findings. When reviewing historical releases, consider Git history and existing release assets. Historical commits contain former Tolk/NVDA binaries and old
 assets lack their complete license texts. Either coordinate a backed-up history
 and asset cleanup or publish a fresh reviewed repository. Do not force-push or
 change visibility as an ordinary release step. Also review branch protection,
@@ -34,8 +31,7 @@ private vulnerability reporting and security scanning availability. At the
 2026-09-30 audit, the private repository's branch-protection API required a
 plan upgrade or public visibility, and no release environments were configured.
 The private-reporting endpoint returned 404. GitHub private vulnerability
-reporting is the chosen reporting route: enable it when making the repo public
-and check that **Security > Report a vulnerability** works for a non-maintainer.
+reporting is the chosen reporting route: it was enabled when the repository became public; check that **Security > Report a vulnerability** works for a non-maintainer.
 See [the current release checklist](SECURITY_AUDIT_2026-09-30.md).
 
 ## Signing key custody
