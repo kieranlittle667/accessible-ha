@@ -805,7 +805,12 @@ class MainFrame(wx.Frame):
         return wx.Point(8, max(0, selection - top_item) * item_height + item_height // 2)
 
     def context_actions_for_item(self, item: Entity | ActivityEntry) -> list[str]:
-        return item.available_actions() if isinstance(item, Entity) else ["View details"]
+        if not isinstance(item, Entity):
+            return ["View details"]
+        actions = item.available_actions()
+        if "View details" in actions:
+            actions.insert(actions.index("View details"), "View history")
+        return actions
 
     def on_item_context_menu(self, event: wx.Event | None) -> None:
         item = self.selected_item()
@@ -842,11 +847,36 @@ class MainFrame(wx.Frame):
         details.Destroy()
         self.item_list.SetFocus()
 
+    def show_history(self, entity: Entity) -> None:
+        from accessible_ha.gui.dialogs import HistoryDialog
+        from accessible_ha.gui.network_task import run_network_task
+        from accessible_ha.models import history_lines
+
+        if not isinstance(self.controller, LiveEntityController):
+            self.status_bar.SetStatusText("History needs a connection to Home Assistant.")
+            self.announce_after_focus("History needs a connection to Home Assistant.")
+            return
+        client = self.controller.client
+        try:
+            rows = run_network_task(
+                self, lambda: client.history(entity.entity_id), f"Loading history for {entity.name}...")
+        except HomeAssistantRequestError as error:
+            self.status_bar.SetStatusText(str(error))
+            self.announce_after_focus(str(error))
+            return
+        dialog = HistoryDialog(self, entity, history_lines(rows))
+        dialog.ShowModal()
+        dialog.Destroy()
+        self.item_list.SetFocus()
+
     def execute_entity_action(
         self, entity: Entity, action: str, value: float | str | None = None
     ) -> None:
         if action == "View details":
             self.show_details(entity)
+            return
+        if action == "View history":
+            self.show_history(entity)
             return
         result: str | None = None
         if action in {"Add to favourites", "Remove from favourites"}:

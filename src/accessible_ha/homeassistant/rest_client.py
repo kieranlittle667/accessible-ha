@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import time
+
+from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
 from urllib.parse import quote
 from urllib.error import HTTPError, URLError
@@ -181,6 +183,20 @@ class HomeAssistantRestClient:
             )
             for item in data
         ]
+
+    def history(self, entity_id: str, hours: int = 24) -> list[dict[str, object]]:
+        """State changes for one entity over the last few hours, oldest first."""
+        start = (datetime.now(timezone.utc) - timedelta(hours=hours)).replace(microsecond=0)
+        path = (
+            f"/api/history/period/{quote(start.isoformat(), safe=':-T+')}"
+            f"?filter_entity_id={quote(entity_id, safe='.')}&minimal_response&no_attributes"
+            "&significant_changes_only"
+        )
+        data = self._request("GET", path)
+        if not isinstance(data, list) or not all(isinstance(group, list) for group in data):
+            raise HomeAssistantRequestError("Home Assistant returned invalid history.")
+        rows = data[0] if data else []
+        return [row for row in rows if isinstance(row, dict)]
 
     def call_service(
         self,
