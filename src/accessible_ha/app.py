@@ -13,10 +13,14 @@ def main() -> None:
     use_bundled_certificates()
     if sys.argv[1:] == ["--check-tls"]:
         # Used by the packaging smoke test: one verified HTTPS request, then exit.
+        from urllib.error import HTTPError
         from urllib.request import Request, urlopen
 
-        with urlopen(Request("https://api.github.com/", headers={"User-Agent": "accessible-ha"}), timeout=30) as reply:
-            print(f"HTTPS check passed ({reply.status}).")
+        try:
+            with urlopen(Request("https://api.github.com/", headers={"User-Agent": "accessible-ha"}), timeout=30) as reply:
+                print(f"HTTPS check passed ({reply.status}).")
+        except HTTPError as error:  # any HTTP answer, such as a rate limit, means the certificate verified
+            print(f"HTTPS check passed (HTTP {error.code}).")
         return
     if apply_update_from_command_line(sys.argv[1:]):
         return
