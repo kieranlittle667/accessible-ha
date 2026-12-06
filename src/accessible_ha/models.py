@@ -549,6 +549,8 @@ class Entity:
         if self.domain == "update":
             actions = ["Install update"] if self.state == "on" and self.supports_feature(1) else []
             return [*actions, favorite_action, "View details"]
+        if self.domain == "calendar":
+            return ["View upcoming events", favorite_action, "View details"]
         if self.domain in {"button", "input_button"}:
             return ["Press", favorite_action, "View details"]
         more = self._additional_actions()
@@ -795,3 +797,37 @@ def history_lines(rows: list[dict[str, Any]], limit: int = 500) -> list[str]:
         lines.append((when, f"{when.astimezone():%a %d %b %H:%M:%S}, {state.replace('_', ' ')}"))
     lines.sort(key=lambda pair: pair[0], reverse=True)
     return [text for _when, text in lines[:limit]]
+
+def calendar_event_lines(events: list[dict[str, Any]]) -> list[str]:
+    """One spoken line per event: 'Sat 12 Dec, all day: Bin day' or 'Mon 14 Dec 09:00 to 10:00: Dentist, at Main St'."""
+    parsed: list[tuple[datetime, str]] = []
+    for event in events:
+        start, end = event.get("start"), event.get("end")
+        if isinstance(start, dict):
+            start = start.get("dateTime") or start.get("date")
+        if isinstance(end, dict):
+            end = end.get("dateTime") or end.get("date")
+        if not isinstance(start, str):
+            continue
+        try:
+            when = datetime.fromisoformat(start.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        summary = str(event.get("summary") or "Untitled event")
+        if "T" in start:
+            local = when.astimezone() if when.tzinfo else when
+            text = f"{local:%a %d %b %H:%M}"
+            if isinstance(end, str) and "T" in end:
+                try:
+                    finish = datetime.fromisoformat(end.replace("Z", "+00:00"))
+                    finish = finish.astimezone() if finish.tzinfo else finish
+                    text += f" to {finish:%H:%M}"
+                except ValueError:
+                    pass
+        else:
+            text = f"{when:%a %d %b}, all day"
+        line = f"{text}: {summary}"
+        if event.get("location"):
+            line += f", at {event['location']}"
+        parsed.append((when.replace(tzinfo=None) if when.tzinfo else when, line))
+    return [line for _when, line in sorted(parsed, key=lambda pair: pair[0])]

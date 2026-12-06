@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 
+
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
 from urllib.parse import quote
@@ -210,6 +211,18 @@ class HomeAssistantRestClient:
             raise HomeAssistantRequestError("Home Assistant returned invalid history.")
         rows = data[0] if data else []
         return [row for row in rows if isinstance(row, dict)]
+
+    def calendar_events(self, entity_id: str, days: int = 14) -> list[dict[str, object]]:
+        start = datetime.now(timezone.utc).replace(microsecond=0)
+        end = start + timedelta(days=days)
+        path = (
+            f"/api/calendars/{quote(entity_id, safe='.')}"
+            f"?start={quote(start.isoformat(), safe=':-T+')}&end={quote(end.isoformat(), safe=':-T+')}"
+        )
+        data = self._request("GET", path)
+        if not isinstance(data, list):
+            raise HomeAssistantRequestError("Home Assistant returned invalid calendar events.")
+        return [item for item in data if isinstance(item, dict)]
 
     def call_service(
         self,

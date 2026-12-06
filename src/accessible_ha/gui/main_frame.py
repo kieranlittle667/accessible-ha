@@ -871,6 +871,28 @@ class MainFrame(wx.Frame):
         dialog.Destroy()
         self.item_list.SetFocus()
 
+    def show_calendar_events(self, entity: Entity) -> None:
+        from accessible_ha.gui.lines_dialog import LinesDialog
+        from accessible_ha.gui.network_task import run_network_task
+        from accessible_ha.models import calendar_event_lines
+
+        if not isinstance(self.controller, LiveEntityController):
+            self.status_bar.SetStatusText("Calendar events need a connection to Home Assistant.")
+            return
+        client = self.controller.client
+        try:
+            events = run_network_task(
+                self, lambda: client.calendar_events(entity.entity_id), f"Loading {entity.name}...")
+        except HomeAssistantRequestError as error:
+            self.status_bar.SetStatusText(str(error))
+            self.announce_after_focus(str(error))
+            return
+        dialog = LinesDialog(self, f"Events in {entity.name}", "Next 14 days", calendar_event_lines(events),
+                             "No events in the next 14 days.")
+        dialog.ShowModal()
+        dialog.Destroy()
+        self.item_list.SetFocus()
+
     def execute_entity_action(
         self, entity: Entity, action: str, value: float | str | None = None
     ) -> None:
@@ -890,6 +912,9 @@ class MainFrame(wx.Frame):
             )
             self.refresh_views()
             self.status_bar.SetStatusText(result)
+        elif action == "View upcoming events":
+            self.show_calendar_events(entity)
+            return
         elif action == "Install update" and not self.confirm_update(entity):
             self.item_list.SetFocus()
             return
