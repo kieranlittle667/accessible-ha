@@ -35,6 +35,7 @@ class DeveloperToolsDialog(wx.Dialog):
                 "Actions",
                 "States",
                 "Events",
+                "Template",
             ],
             style=wx.LB_SINGLE,
         )
@@ -62,8 +63,10 @@ class DeveloperToolsDialog(wx.Dialog):
             dialog: wx.Dialog = ActionRunnerDialog(self, self.client)
         elif selection == 1:
             dialog = StatesDialog(self, self.client)
-        else:
+        elif selection == 2:
             dialog = EventRunnerDialog(self, self.client)
+        else:
+            dialog = TemplateDialog(self, self.client)
         dialog.ShowModal()
         dialog.Destroy()
         self.tools.SetFocus()
@@ -159,6 +162,8 @@ class ActionRunnerDialog(AccessibleDialog):
             for field_name, definition in fields.items():
                 info = definition if isinstance(definition, dict) else {}
                 label = str(info.get("name") or field_name.replace("_", " ").title())
+                if info.get("required"):
+                    label += ", required"
                 self.fields_sizer.Add(
                     wx.StaticText(self.fields_panel, label=f"{label} ({field_name}):"),
                     0,
@@ -167,6 +172,10 @@ class ActionRunnerDialog(AccessibleDialog):
                 )
                 control = wx.TextCtrl(self.fields_panel)
                 control.SetName(label)
+                control.selector = info.get("selector")
+                description = info.get("description")
+                if isinstance(description, str) and description.strip():
+                    control.SetToolTip(description.strip())
                 self.fields_sizer.Add(control, 0, wx.TOP | wx.EXPAND, 4)
                 self.field_controls[str(field_name)] = control
         self.fields_panel.Layout()
@@ -188,7 +197,7 @@ class ActionRunnerDialog(AccessibleDialog):
         for name, control in self.field_controls.items():
             value = control.GetValue().strip()
             if value:
-                data[name] = _field_value(value)
+                data[name] = _field_value(value, getattr(control, "selector", None))
         try:
             response_spec = details.get("response")
             if isinstance(response_spec, dict):
@@ -426,8 +435,80 @@ def _target_domains(details: dict[str, object]) -> set[str] | None:
     return domains
 
 
-def _field_value(value: str) -> object:
+def _field_value(value: str, selector: object = None) -> object:
+    """Convert text typed into a field using the field's declared selector.
+
+    Home Assistant describes each field's type. A text field containing 123 or
+    true must stay a string; only number, boolean and structured selectors are
+    converted. Without a selector, JSON is tried and plain text is the fallback.
+    """
+    kind = next(iter(selector), None) if isinstance(selector, dict) else None
+    if kind in {"text", "entity", "device", "area", "select", "time", "date", "datetime",
+                "icon", "color_temp", "template", "state", "theme", "language"}:
+        return value
+    if kind == "boolean":
+        lowered = value.strip().casefold()
+        if lowered in {"true", "yes", "on", "1"}:
+            return True
+        if lowered in {"false", "no", "off", "0"}:
+            return False
+        return value
+    if kind == "number":
+        try:
+            number = float(value)
+        except ValueError:
+            return value
+        return int(number) if number.is_integer() else number
     try:
         return json.loads(value)
     except json.JSONDecodeError:
         return value
+
+
+class TemplateDialog(wx.Dialog):
+    """Render a Jinja template on the server and read the result."""
+
+    def __init__(self, parent: wx.Window, client: HomeAssistantRestClient) -> None:
+        super().__init__(parent, title="Template", size=(700, 560))
+        self.client = client
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(wx.StaticText(self, label="&Template:"), 0, wx.ALL, 10)
+        self.template = wx.TextCtrl(self, value="{{ states('sun.sun') }}", style=wx.TE_MULTILINE)
+        self.template.SetName("Template")
+        sizer.Add(self.template, 1, wx.LEFT | wx.RIGHT | wx.EXPAND, 10)
+        sizer.Add(wx.StaticText(self, label="&Result:"), 0, wx.ALL, 10)
+        self.result = wx.TextCtrl(self, style=wx.TE_MULTILINE | wx.TE_READONLY)
+        self.result.SetName("Template result")
+        sizer.Add(self.result, 1, wx.LEFT | wx.RIGHT | wx.EXPAND, 10)
+        self.status = wx.StaticText(self, label="")
+        sizer.Add(self.status, 0, wx.ALL | wx.EXPAND, 10)
+        buttons = wx.BoxSizer(wx.HORIZONTAL)
+        render_button = wx.Button(self, label="&Render")
+        close_button = wx.Button(self, wx.ID_CLOSE, "&Close")
+        buttons.Add(render_button, 0, wx.RIGHT, 8)
+        buttons.Add(close_button, 0)
+        sizer.Add(buttons, 0, wx.ALL | wx.ALIGN_RIGHT, 10)
+        self.SetSizer(sizer)
+        self.SetEscapeId(wx.ID_CLOSE)
+        self.CentreOnParent()
+        render_button.Bind(wx.EVT_BUTTON, self.on_render)
+        close_button.Bind(wx.EVT_BUTTON, lambda _event: self.EndModal(wx.ID_CLOSE))
+        self.Bind(wx.EVT_CLOSE, lambda _event: self.EndModal(wx.ID_CLOSE))
+        self.template.SetFocus()
+
+    def on_render(self, _event: wx.CommandEvent) -> None:
+        text = self.template.GetValue()
+        if not text.strip():
+            self.status.SetLabel("Enter a template.")
+            self.template.SetFocus()
+            return
+        try:
+            self.result.SetValue(run_network_task(
+                self, lambda: self.client.render_template(text), "Rendering template..."))
+        except HomeAssistantRequestError as error:
+            self.result.SetValue("")
+            self.status.SetLabel(str(error))
+            self.template.SetFocus()
+            return
+        self.status.SetLabel("Rendered.")
+        self.result.SetFocus()

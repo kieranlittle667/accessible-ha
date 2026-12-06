@@ -203,7 +203,15 @@ class HomeAssistantRestClient:
 
         return HomeAssistantWebSocketClient(self.connection, self._access_token).command(command)
 
-    def _request(self, method: str, path: str, payload: dict[str, object] | None = None) -> object:
+    def render_template(self, template: str) -> str:
+        """Render a Jinja template on the server (Developer Tools > Template)."""
+        text = self._request("POST", "/api/template", {"template": template}, parse_json=False)
+        return str(text)
+
+    def _request(
+        self, method: str, path: str, payload: dict[str, object] | None = None,
+        *, parse_json: bool = True,
+    ) -> object:
         body = json.dumps(payload).encode("utf-8") if payload is not None else None
         request = Request(
             f"{self.connection.base_url}{path}",
@@ -219,6 +227,8 @@ class HomeAssistantRestClient:
                 raw = response.read(32 * 1024 * 1024 + 1)
                 if len(raw) > 32 * 1024 * 1024:
                     raise HomeAssistantRequestError("Home Assistant returned an oversized REST response.")
+                if not parse_json:
+                    return raw.decode("utf-8")
                 return json.loads(raw.decode("utf-8"))
         except HTTPError as error:
             if error.code == 401:
