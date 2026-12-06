@@ -550,6 +550,18 @@ class Entity:
                     favorite_action, "View details"]
         return [*(control.action for control in self.adjustable_controls()), favorite_action, "View details"]
 
+    def needs_confirmation(self, action: str) -> bool:
+        """Actions that open the home to the outside, or can't be undone remotely.
+
+        Enter and Space run the primary action immediately, so a stray key press
+        must not be able to unlock a door or raise a garage door.
+        """
+        if action in {"Unlock", "Open latch"}:
+            return True
+        if action == "Open" and self.domain == "cover":
+            return self.attributes.get("device_class") in {"garage", "gate", "door"}
+        return False
+
     def primary_action(self) -> str:
         ignored = {"Add to favourites", "Remove from favourites", "View details"}
         return next(
