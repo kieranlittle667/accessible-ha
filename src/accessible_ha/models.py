@@ -510,3 +510,22 @@ def _last_triggered_time(value: str, now: datetime | None = None) -> str:
         return relative_time(value, current)
     local = when.astimezone()
     return f"{local.day} {local:%b %Y %H:%M}"
+
+
+def history_lines(rows: list[dict[str, Any]], limit: int = 500) -> list[str]:
+    """Plain-text state history, newest first: 'Sat 09:15, on' for each change."""
+    lines: list[str] = []
+    for row in rows:
+        state = str(row.get("state", ""))
+        stamp = row.get("last_changed") or row.get("last_updated")
+        if not isinstance(stamp, str):
+            continue
+        try:
+            when = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        lines.append((when, f"{when.astimezone():%a %d %b %H:%M:%S}, {state.replace('_', ' ')}"))
+    lines.sort(key=lambda pair: pair[0], reverse=True)
+    return [text for _when, text in lines[:limit]]

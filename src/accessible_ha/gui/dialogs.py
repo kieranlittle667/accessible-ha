@@ -189,6 +189,27 @@ class EntityDetailsDialog(wx.Dialog):
         self.details.SetFocus()
 
 
+class HistoryDialog(wx.Dialog):
+    def __init__(self, parent: wx.Window, entity: Entity, lines: list[str]) -> None:
+        super().__init__(parent, title=f"History for {entity.name}", size=(560, 520))
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(wx.StaticText(self, label="&Last 24 hours, newest first:"), 0, wx.ALL, 10)
+        self.changes = wx.ListBox(
+            self, choices=lines or ["No changes recorded in the last 24 hours."], style=wx.LB_SINGLE
+        )
+        self.changes.SetName(f"History for {entity.name}")
+        self.changes.SetSelection(0)
+        sizer.Add(self.changes, 1, wx.LEFT | wx.RIGHT | wx.EXPAND, 10)
+        close_button = wx.Button(self, wx.ID_CLOSE, "&Close")
+        sizer.Add(close_button, 0, wx.ALL | wx.ALIGN_RIGHT, 10)
+        self.SetSizer(sizer)
+        self.SetEscapeId(wx.ID_CLOSE)
+        self.CentreOnParent()
+        close_button.Bind(wx.EVT_BUTTON, lambda _event: self.EndModal(wx.ID_CLOSE))
+        self.Bind(wx.EVT_CLOSE, lambda _event: self.EndModal(wx.ID_CLOSE))
+        self.changes.SetFocus()
+
+
 class ConnectionDialog(AccessibleDialog):
     def __init__(self, parent: wx.Window, initial_address: str = "https://homeassistant.local:8123") -> None:
         super().__init__(parent, title="Connect to Home Assistant", size=(600, 450))
