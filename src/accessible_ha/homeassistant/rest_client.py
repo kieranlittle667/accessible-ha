@@ -110,6 +110,12 @@ class HomeAssistantRestClient:
             )
         return data
 
+    def error_log(self, max_lines: int = 1000) -> str:
+        """The tail of home-assistant.log (the same text as Settings > System > Logs)."""
+        text = self._request("GET", "/api/error_log", parse_json=False)
+        lines = str(text).splitlines()
+        return "\n".join(lines[-max_lines:])
+
     def system_log(self) -> list[dict[str, object]]:
         data = self.websocket_command(get_system_log(1))
         if not isinstance(data, list):
