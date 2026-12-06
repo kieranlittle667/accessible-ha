@@ -636,6 +636,29 @@ class ActivityEntry:
 class EntityCollection:
     def __init__(self, entities: Iterable[Entity]) -> None:
         self._entities = list(entities)
+        self._positions = {entity.entity_id: index for index, entity in enumerate(self._entities)}
+
+    def get(self, entity_id: str) -> Entity | None:
+        position = self._positions.get(entity_id)
+        return self._entities[position] if position is not None else None
+
+    def upsert(self, entity: Entity) -> bool:
+        """Add or replace one entity; True if it is new."""
+        position = self._positions.get(entity.entity_id)
+        if position is None:
+            self._positions[entity.entity_id] = len(self._entities)
+            self._entities.append(entity)
+            return True
+        self._entities[position] = entity
+        return False
+
+    def remove(self, entity_id: str) -> bool:
+        position = self._positions.pop(entity_id, None)
+        if position is None:
+            return False
+        del self._entities[position]
+        self._positions = {e.entity_id: index for index, e in enumerate(self._entities)}
+        return True
 
     def all(self) -> list[Entity]:
         return _sort_entities(self._entities)

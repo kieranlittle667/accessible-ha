@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import time
 
-from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError, HomeAssistantRestClient
+from accessible_ha.homeassistant.rest_client import (
+    HomeAssistantRequestError, HomeAssistantRestClient, entity_from_state,
+)
 from accessible_ha.models import ActivityEntry, Entity, EntityCollection, sort_activity
 
 
@@ -40,6 +42,19 @@ class LiveEntityController:
             entity.category = str(categories.get(entity.entity_id, ""))
         self.entities = EntityCollection(entities)
         return self.entities
+
+    def apply_state_change(self, entity_id: str, new_state: object) -> bool:
+        """Apply one pushed state_changed event; True if the entity list gained or lost an entry."""
+        if new_state is None:
+            return self.entities.remove(entity_id)
+        entity = entity_from_state(new_state)
+        if entity is None:
+            return False
+        previous = self.entities.get(entity_id)
+        entity.area = self._areas.get(entity_id, previous.area if previous else "Unassigned")
+        if previous is not None:
+            entity.favorite = previous.favorite
+        return self.entities.upsert(entity)
 
     def cached_entities(self) -> EntityCollection:
         return self.entities
