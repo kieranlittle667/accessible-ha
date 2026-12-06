@@ -89,6 +89,7 @@ class MainFrame(wx.Frame):
         )
         self.action_in_progress = False
         self.connection_in_progress = False
+        self.connection_lost = False
         self.favourite_entity_ids = self._load_favourite_entities()
         self._apply_favourites()
         self.domain_views: dict[str, str] = {}
@@ -1009,7 +1010,19 @@ class MainFrame(wx.Frame):
         self.pending_auto_refresh_manual = False
         if error_message:
             self.status_bar.SetStatusText(error_message)
-        elif self.current_view() == refreshed_view:
+            # Announce once when the link drops, and always for a manual refresh,
+            # so a screen reader user is not left with silently stale data.
+            if manual or not self.connection_lost:
+                self.announce_after_focus(
+                    error_message if manual else f"Connection to Home Assistant lost. {error_message}"
+                )
+            self.connection_lost = True
+        elif self.connection_lost:
+            self.connection_lost = False
+            message = "Connection to Home Assistant restored."
+            self.status_bar.SetStatusText(message)
+            self.announce_after_focus(message)
+        if not error_message and self.current_view() == refreshed_view:
             if refreshed_view == "Logbook":
                 self.refresh_views()
             else:
@@ -1095,6 +1108,7 @@ class MainFrame(wx.Frame):
             return
         self._save_connection_location(settings)
         self.connection_in_progress = False
+        self.connection_lost = False
         self.action_in_progress = False
         self.auto_refresh_in_progress = False
         self.pending_auto_refresh_view = None
