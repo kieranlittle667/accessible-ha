@@ -11,6 +11,13 @@ def main() -> None:
     from accessible_ha.updater import apply_update_from_command_line, cleanup_stale_updaters
 
     use_bundled_certificates()
+    if sys.argv[1:] == ["--check-tls"]:
+        # Used by the packaging smoke test: one verified HTTPS request, then exit.
+        from urllib.request import Request, urlopen
+
+        with urlopen(Request("https://api.github.com/", headers={"User-Agent": "accessible-ha"}), timeout=30) as reply:
+            print(f"HTTPS check passed ({reply.status}).")
+        return
     if apply_update_from_command_line(sys.argv[1:]):
         return
     cleanup_stale_updaters()

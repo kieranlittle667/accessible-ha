@@ -1,31 +1,45 @@
-import os
+import ssl
 import sys
 import unittest
 from unittest import mock
 
-from accessible_ha.tls import use_bundled_certificates
+from accessible_ha import tls
 
 
 class BundledCertificateTests(unittest.TestCase):
-    def run_with(self, platform, frozen, env=None):
+    def setUp(self):
+        self.original = ssl.SSLContext.load_default_certs
+        tls._patched = False
+
+    def tearDown(self):
+        ssl.SSLContext.load_default_certs = self.original
+        tls._patched = False
+
+    def apply(self, platform, frozen):
         with mock.patch.object(sys, "platform", platform), \
-                mock.patch.object(sys, "frozen", frozen, create=True), \
-                mock.patch.dict(os.environ, env or {}, clear=False):
-            os.environ.pop("SSL_CERT_FILE", None) if env is None else None
-            os.environ.pop("SSL_CERT_DIR", None) if env is None else None
-            use_bundled_certificates()
-            return os.environ.get("SSL_CERT_FILE")
+                mock.patch.object(sys, "frozen", frozen, create=True):
+            tls.use_bundled_certificates()
 
-    def test_sets_certifi_bundle_in_packaged_mac_app(self):
+    def test_default_contexts_load_the_bundle_in_the_packaged_mac_app(self):
         import certifi
-        self.assertEqual(self.run_with("darwin", True), certifi.where())
+        self.assertIsNotNone(tls.bundled_ca_file())
+        self.apply("darwin", True)
+        loaded = []
+        with mock.patch.object(ssl.SSLContext, "load_verify_locations",
+                               lambda self, cafile=None, **kw: loaded.append(cafile)):
+            ssl.create_default_context()
+        self.assertIn(certifi.where(), loaded)
 
-    def test_leaves_source_runs_and_other_platforms_alone(self):
-        self.assertIsNone(self.run_with("darwin", False))
-        self.assertIsNone(self.run_with("win32", True))
+    def test_source_runs_and_other_platforms_are_left_alone(self):
+        self.apply("darwin", False)
+        self.apply("win32", True)
+        self.assertIs(ssl.SSLContext.load_default_certs, self.original)
 
-    def test_keeps_a_bundle_the_user_set(self):
-        self.assertEqual(self.run_with("darwin", True, {"SSL_CERT_FILE": "/my/ca.pem"}), "/my/ca.pem")
+    def test_context_still_verifies_certificates(self):
+        self.apply("darwin", True)
+        context = ssl.create_default_context()
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
 
 
 if __name__ == "__main__":
