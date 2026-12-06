@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from http.client import HTTPException
 from urllib.parse import quote
 from urllib.error import HTTPError, URLError
@@ -26,6 +27,31 @@ class _NoAuthenticatedRedirects(HTTPRedirectHandler):
 
 
 urlopen = build_opener(_NoAuthenticatedRedirects()).open
+
+REQUEST_DEADLINE_SECONDS = 60
+_CHUNK = 64 * 1024
+
+
+def _read_with_deadline(response, limit: int, seconds: float) -> bytes:
+    """Read a bounded body within an overall time limit.
+
+    The socket timeout only limits each wait, so a server sending a byte every
+    few seconds could otherwise hold the (uncancellable) request open for ever.
+    A short read means end of body, as http.client reads until amt bytes or EOF.
+    """
+    deadline = time.monotonic() + seconds
+    parts: list[bytes] = []
+    total = 0
+    while True:
+        chunk = response.read(min(_CHUNK, limit + 1 - total))
+        parts.append(chunk)
+        total += len(chunk)
+        if total > limit:
+            raise HomeAssistantRequestError("Home Assistant returned an oversized REST response.")
+        if len(chunk) < _CHUNK or total >= limit + 1:
+            return b"".join(parts)
+        if time.monotonic() > deadline:
+            raise HomeAssistantRequestError("Home Assistant took too long to send its response.")
 
 
 class HomeAssistantRestClient:
@@ -216,9 +242,7 @@ class HomeAssistantRestClient:
         )
         try:
             with urlopen(request, timeout=30) as response:
-                raw = response.read(32 * 1024 * 1024 + 1)
-                if len(raw) > 32 * 1024 * 1024:
-                    raise HomeAssistantRequestError("Home Assistant returned an oversized REST response.")
+                raw = _read_with_deadline(response, 32 * 1024 * 1024, REQUEST_DEADLINE_SECONDS)
                 return json.loads(raw.decode("utf-8"))
         except HTTPError as error:
             if error.code == 401:
