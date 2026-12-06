@@ -79,6 +79,9 @@ class ActionRunnerDialog(AccessibleDialog):
         self.actions: list[tuple[str, str, dict[str, object]]] = []
         self.entities: list[Entity] = []
         self.target_entities: list[Entity] = []
+        self.areas: list[tuple[str, str]] = []
+        self.devices: list[tuple[str, str]] = []
+        self.target_choices: list[tuple[str, str]] = []  # (data key, id) matching list rows after "No target"
         self.field_controls: dict[str, wx.TextCtrl] = {}
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(wx.StaticText(self, label="&Actions:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
@@ -115,6 +118,14 @@ class ActionRunnerDialog(AccessibleDialog):
                 self, lambda: (self.client.action_descriptions(), self.client.states()),
                 "Loading actions and targets...",
             )
+            self.areas, self.devices = [], []
+            try:
+                registries = run_network_task(
+                    self, self.client.target_registries, "Loading areas and devices...")
+                if isinstance(registries, tuple) and len(registries) == 2:
+                    self.areas, self.devices = registries
+            except HomeAssistantRequestError:
+                pass  # Registry access can be restricted; entity targets still work.
         except HomeAssistantRequestError as error:
             self.status.SetLabel(str(error))
             return
@@ -149,9 +160,15 @@ class ActionRunnerDialog(AccessibleDialog):
             self.target_entities = [
                 entity for entity in self.entities if not target_domains or entity.domain in target_domains
             ]
-        self.target_list.Set(
-            ["No target", *(entity.spoken_label() for entity in self.target_entities)]
-        )
+        labels = ["No target", *(entity.spoken_label() for entity in self.target_entities)]
+        self.target_choices = [("entity_id", entity.entity_id) for entity in self.target_entities]
+        if target_domains is not None and _target_allows(details, "area"):
+            labels += [f"Area: {name}" for _id, name in self.areas]
+            self.target_choices += [("area_id", area_id) for area_id, _name in self.areas]
+        if target_domains is not None and _target_allows(details, "device"):
+            labels += [f"Device: {name}" for _id, name in self.devices]
+            self.target_choices += [("device_id", device_id) for device_id, _name in self.devices]
+        self.target_list.Set(labels)
         self.target_list.SetSelection(0)
         for child in self.fields_panel.GetChildren():
             child.Destroy()
@@ -192,8 +209,9 @@ class ActionRunnerDialog(AccessibleDialog):
         if data is None:
             return
         target_index = self.target_list.GetSelection()
-        if target_index > 0:
-            data["entity_id"] = self.target_entities[target_index - 1].entity_id
+        if 0 < target_index <= len(self.target_choices):
+            key, identifier = self.target_choices[target_index - 1]
+            data[key] = identifier
         for name, control in self.field_controls.items():
             value = control.GetValue().strip()
             if value:
@@ -433,6 +451,19 @@ def _target_domains(details: dict[str, object]) -> set[str] | None:
         elif isinstance(domain, list):
             domains.update(str(value) for value in domain)
     return domains
+
+
+def _target_allows(details: dict[str, object], kind: str) -> bool:
+    """True when the action's target description accepts areas or devices.
+
+    Home Assistant writes `target: {}` for 'any target', so a present but empty
+    target allows everything; otherwise the kind must be listed explicitly.
+    """
+    target = details.get("target")
+    if not isinstance(target, dict):
+        return False
+    return not target or kind in target
+
 
 
 def _field_value(value: str, selector: object = None) -> object:
