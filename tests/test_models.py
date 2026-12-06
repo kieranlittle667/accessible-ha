@@ -240,6 +240,23 @@ class EntityTests(unittest.TestCase):
         self.assertEqual(domain_view_label("media_player"), "Media players")
         self.assertEqual(domain_view_label("fan"), "Fans")
 
+    def test_domain_view_labels_are_correctly_pluralised(self) -> None:
+        expected = {
+            "switch": "Switches",
+            "proximity": "Proximities",
+            "alarm_control_panel": "Alarm control panels",
+            "water_heater": "Water heaters",
+            "notify": "Notifications",
+            "todo": "To-do lists",
+            "tts": "Text to speech",
+            "sun": "Sun",
+            "light": "Lights",
+            "day": "Days",
+        }
+        for domain, label in expected.items():
+            with self.subTest(domain=domain):
+                self.assertEqual(domain_view_label(domain), label)
+
 
 if __name__ == "__main__":
     unittest.main()
