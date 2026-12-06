@@ -225,8 +225,10 @@ class HomeAssistantRestClient:
                 raise HomeAssistantRequestError(
                     "Home Assistant rejected the token. Please check it and try again."
                 ) from error
+            reason = self._error_reason(error)
             raise HomeAssistantRequestError(
-                f"Home Assistant returned HTTP error {error.code}."
+                f"Home Assistant returned HTTP error {error.code}"
+                + (f": {reason}." if reason else ".")
             ) from error
         except URLError as error:
             raise HomeAssistantRequestError(
@@ -240,6 +242,27 @@ class HomeAssistantRestClient:
             raise HomeAssistantRequestError(
                 "Home Assistant returned a response that was not valid JSON."
             ) from error
+
+    def _error_reason(self, error: HTTPError) -> str:
+        """Home Assistant explains rejected requests as {"message": "..."}.
+
+        Without it a 400 from a service call or configuration save says nothing
+        about what was wrong. The text is bounded, single-line and never
+        contains the access token.
+        """
+        try:
+            body = error.read(4096)
+            data = json.loads(body.decode("utf-8"))
+        except (OSError, HTTPException, UnicodeDecodeError, ValueError):
+            return ""
+        message = data.get("message") if isinstance(data, dict) else None
+        if not isinstance(message, str):
+            return ""
+        message = " ".join(message.split())[:300].rstrip(".")
+        if self._access_token:
+            message = message.replace(self._access_token, "[redacted]")
+        return message
+
 
 def _logbook_message(item: dict[str, object]) -> str:
     message = str(item.get("message") or "").strip()

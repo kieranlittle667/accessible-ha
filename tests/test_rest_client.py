@@ -1,5 +1,7 @@
+import io
 import json
 import unittest
+from urllib.error import HTTPError
 from unittest.mock import patch
 
 from accessible_ha.homeassistant.connection import ConnectionSettings
@@ -24,6 +26,29 @@ class _Response:
 
 
 class RestClientTests(unittest.TestCase):
+    def _http_error(self, code: int, body: bytes) -> HTTPError:
+        return HTTPError("https://ha.example/api", code, "Bad", {}, io.BytesIO(body))
+
+    def test_http_error_includes_home_assistant_reason(self) -> None:
+        client = HomeAssistantRestClient(ConnectionSettings.create("https://ha.example"), "secret-token")
+        reason = "Invalid config for [automation]:\n  expected a list. Got secret-token."
+        body = json.dumps({"message": reason}).encode()
+        with patch("accessible_ha.homeassistant.rest_client.urlopen", side_effect=self._http_error(400, body)):
+            with self.assertRaises(HomeAssistantRequestError) as caught:
+                client.save_ui_configuration("automation", "1", {})
+        text = str(caught.exception)
+        self.assertIn("HTTP error 400: Invalid config for [automation]: expected a list. Got [redacted].", text)
+        self.assertNotIn("secret-token", text)
+
+    def test_http_error_without_a_readable_reason_keeps_the_short_message(self) -> None:
+        client = HomeAssistantRestClient(ConnectionSettings.create("https://ha.example"), "token")
+        for body in (b"<html>nope</html>", b"[1, 2]", b'{"message": 5}', bytes([0xFF, 0xFE])):
+            with self.subTest(body=body):
+                with patch("accessible_ha.homeassistant.rest_client.urlopen", side_effect=self._http_error(500, body)):
+                    with self.assertRaises(HomeAssistantRequestError) as caught:
+                        client.states()
+                self.assertEqual(str(caught.exception), "Home Assistant returned HTTP error 500.")
+
     def test_invalid_logbook_payload_has_a_user_facing_error(self) -> None:
         client = HomeAssistantRestClient(
             ConnectionSettings.create("https://ha.example"), "token"
