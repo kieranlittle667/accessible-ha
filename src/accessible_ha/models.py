@@ -239,10 +239,15 @@ class Entity:
             return f"{state}, speed {round(float(self.attributes['percentage']))} percent"
         if self.domain == "cover" and isinstance(self.attributes.get("current_position"), (int, float)):
             return f"{state}, open {round(float(self.attributes['current_position']))} percent"
+        if self.domain == "binary_sensor":
+            wording = _BINARY_SENSOR_WORDS.get(str(self.attributes.get("device_class") or ""))
+            if wording is not None and self.state in {"on", "off"}:
+                return wording[0] if self.state == "on" else wording[1]
         if self.domain == "sensor":
             unit = self.attributes.get("unit_of_measurement")
             return f"{state} {_spoken_unit(unit)}".strip() if unit else state
         if self.domain == "weather":
+            state = _WEATHER_CONDITIONS.get(self.state, state.replace("-", " "))
             details: list[str] = []
             temperature = self.attributes.get("temperature")
             if isinstance(temperature, (int, float)):
@@ -456,6 +461,48 @@ def _activity_time(value: str) -> datetime:
     if timestamp.tzinfo is None:
         timestamp = timestamp.replace(tzinfo=timezone.utc)
     return timestamp.astimezone(timezone.utc)
+
+
+# (state "on", state "off") as people say it, keyed by binary_sensor device_class.
+_BINARY_SENSOR_WORDS = {
+    "battery": ("low", "normal"),
+    "battery_charging": ("charging", "not charging"),
+    "carbon_monoxide": ("carbon monoxide detected", "clear"),
+    "cold": ("cold", "normal"),
+    "connectivity": ("connected", "disconnected"),
+    "door": ("open", "closed"),
+    "garage_door": ("open", "closed"),
+    "gas": ("gas detected", "clear"),
+    "heat": ("hot", "normal"),
+    "light": ("light detected", "no light"),
+    "lock": ("unlocked", "locked"),
+    "moisture": ("wet", "dry"),
+    "motion": ("motion detected", "clear"),
+    "moving": ("moving", "not moving"),
+    "occupancy": ("occupied", "clear"),
+    "opening": ("open", "closed"),
+    "plug": ("plugged in", "unplugged"),
+    "power": ("power detected", "no power"),
+    "presence": ("home", "away"),
+    "problem": ("problem", "OK"),
+    "running": ("running", "not running"),
+    "safety": ("unsafe", "safe"),
+    "smoke": ("smoke detected", "clear"),
+    "sound": ("sound detected", "clear"),
+    "tamper": ("tampering detected", "clear"),
+    "update": ("update available", "up to date"),
+    "vibration": ("vibration detected", "clear"),
+    "window": ("open", "closed"),
+}
+
+_WEATHER_CONDITIONS = {
+    "partlycloudy": "partly cloudy",
+    "clear-night": "clear night",
+    "lightning-rainy": "thunderstorms with rain",
+    "snowy-rainy": "sleet",
+    "windy-variant": "windy and cloudy",
+    "exceptional": "exceptional weather",
+}
 
 
 def _format_number(value: float) -> str:
