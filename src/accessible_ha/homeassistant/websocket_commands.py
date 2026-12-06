@@ -89,3 +89,13 @@ def call_service(
     if service_data:
         command["service_data"] = service_data
     return command
+
+
+def process_conversation(
+    message_id: int, text: str, conversation_id: str | None = None
+) -> dict[str, Any]:
+    """Send text to Assist (Home Assistant's conversation agent)."""
+    command: dict[str, Any] = {"id": message_id, "type": "conversation/process", "text": text}
+    if conversation_id:
+        command["conversation_id"] = conversation_id
+    return command

@@ -10,7 +10,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from accessible_ha.homeassistant.connection import ConnectionSettings
 from accessible_ha.models import ActivityEntry, Entity
-from accessible_ha.homeassistant.websocket_commands import get_services, get_system_log
+from accessible_ha.homeassistant.websocket_commands import get_services, get_system_log, process_conversation
 
 
 class HomeAssistantRequestError(RuntimeError):
@@ -101,6 +101,19 @@ class HomeAssistantRestClient:
                 "Home Assistant returned an invalid action list."
             )
         return data
+
+    def assist(self, text: str, conversation_id: str | None = None) -> tuple[str, str | None]:
+        """Ask Assist; returns (what it said, conversation id to continue the chat)."""
+        data = self.websocket_command(process_conversation(1, text, conversation_id))
+        response = data.get("response") if isinstance(data, dict) else None
+        speech = None
+        if isinstance(response, dict):
+            plain = (response.get("speech") or {}).get("plain") if isinstance(response.get("speech"), dict) else None
+            speech = plain.get("speech") if isinstance(plain, dict) else None
+        if not isinstance(speech, str):
+            raise HomeAssistantRequestError("Assist did not return a reply.")
+        new_id = data.get("conversation_id")
+        return speech, new_id if isinstance(new_id, str) else None
 
     def system_information(self) -> dict[str, object]:
         data = self._request("GET", "/api/config")
