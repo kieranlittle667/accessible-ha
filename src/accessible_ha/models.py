@@ -430,14 +430,24 @@ def domain_view_label(domain: str) -> str:
     irregular = {
         "binary_sensor": "Binary sensors",
         "climate": "Climate",
+        "notify": "Notifications",
+        "tts": "Text to speech",
+        "stt": "Speech to text",
+        "todo": "To-do lists",
+        "sun": "Sun",
+        "event": "Events",
         "media_player": "Media players",
         "person": "People",
         "weather": "Weather",
     }
     if domain in irregular:
         return irregular[domain]
-    words = domain.replace("_", " ")
-    return f"{words.capitalize()}s"
+    words = domain.replace("_", " ").capitalize()
+    if words.endswith(("s", "x", "z", "ch", "sh")):
+        return f"{words}es"
+    if words.endswith("y") and words[-2:-1] not in "aeiou":
+        return f"{words[:-1]}ies"
+    return f"{words}s"
 
 
 def sort_activity(entries: Iterable[ActivityEntry]) -> list[ActivityEntry]:
