@@ -15,10 +15,9 @@ macOS needs more hands-on testing with VoiceOver, particularly around updates
 and permission prompts. It doesn't replace everything in the Home Assistant
 web interface yet.
 
-The repo is currently private. That also means the app can't check for updates
-anonymously. Making a GitHub release doesn't change that. The
-[release audit](docs/SECURITY_AUDIT_2026-09-30.md) lists what's left before a
-public release.
+The repo is public, so the app can check for updates anonymously. The
+[release audit](docs/SECURITY_AUDIT_2026-09-30.md) was written while the repo was
+private and lists the checks that were done before making it public.
 
 ## What you can do
 
@@ -73,8 +72,8 @@ Python separately won't change that. See
 [Python's Windows requirements](https://docs.python.org/3.14/using/windows.html#supported-windows-versions).
 
 Builds are on the [releases page](https://github.com/kieranlittle667/accessible-ha/releases).
-You'll need access to the repo while it's private. Choose the Windows x86_64,
-Mac Apple Silicon (arm64), or Mac Intel (x86_64) ZIP for your computer.
+Choose the Windows x86_64, Mac Apple Silicon (arm64), or Mac Intel (x86_64) ZIP
+for your computer.
 
 Extract the whole ZIP. On Windows, run `accessible-ha.exe` from its folder.
 On macOS, move `accessible-ha.app` to Applications, or `~/Applications` if you
@@ -150,8 +149,7 @@ private signing key stays with the maintainer.
 
 If you're using an older version, install 0.2.3 or a newer reviewed build
 manually from a trusted source. The old updater can't securely add this
-protection to itself. Automatic installs only work in packaged builds, and the
-private repo still prevents anonymous update checks.
+protection to itself. Automatic installs only work in packaged builds.
 
 Updates retain the previous app for recovery. On the Mac, don't update from a
 disk image or an App Translocation location. The
