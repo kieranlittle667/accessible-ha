@@ -7,8 +7,10 @@ def main() -> None:
     import argparse
     import sys
 
+    from accessible_ha.tls import use_bundled_certificates
     from accessible_ha.updater import apply_update_from_command_line, cleanup_stale_updaters
 
+    use_bundled_certificates()
     if apply_update_from_command_line(sys.argv[1:]):
         return
     cleanup_stale_updaters()

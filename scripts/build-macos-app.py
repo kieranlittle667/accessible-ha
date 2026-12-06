@@ -66,6 +66,8 @@ def main() -> None:
         f"--osx-bundle-identifier={BUNDLE_ID}",
         "--collect-all",
         "prism",
+        "--collect-data",
+        "certifi",
         "--copy-metadata", "wxPython",
         "--copy-metadata", "websocket-client",
         "--copy-metadata", "cffi",
