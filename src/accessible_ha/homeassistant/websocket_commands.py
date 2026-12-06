@@ -89,3 +89,15 @@ def call_service(
     if service_data:
         command["service_data"] = service_data
     return command
+
+
+def list_traces(message_id: int, domain: str, item_id: str) -> dict[str, Any]:
+    """Recent runs of an automation or script (domain is automation or script)."""
+    return {"id": message_id, "type": "trace/list", "domain": domain, "item_id": item_id}
+
+
+def get_trace(message_id: int, domain: str, item_id: str, run_id: str) -> dict[str, Any]:
+    return {
+        "id": message_id, "type": "trace/get",
+        "domain": domain, "item_id": item_id, "run_id": run_id,
+    }

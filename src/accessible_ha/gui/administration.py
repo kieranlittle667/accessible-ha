@@ -14,6 +14,7 @@ from accessible_ha.administration import (
     AdministrationItem,
     DemoAdministrationController,
     LiveAdministrationController,
+    trace_label,
 )
 from accessible_ha.gui.dialogs import AccessibleDialog
 from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError
@@ -100,6 +101,53 @@ class LiveJsonEditorDialog(AccessibleDialog):
 
     def value(self) -> dict[str, object]:
         return json.loads(self.configuration.GetValue())
+
+
+class TraceDialog(wx.Dialog):
+    """Read why an automation or script did, or did not, do something."""
+
+    def __init__(self, parent: wx.Window, controller: LiveAdministrationController,
+                 item: AdministrationItem, runs: list[dict[str, object]]) -> None:
+        super().__init__(parent, title=f"Traces for {item.name}", size=(720, 600))
+        self.controller = controller
+        self.item = item
+        self.runs = runs
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(wx.StaticText(self, label="&Recent runs, newest first:"), 0, wx.ALL, 10)
+        self.run_list = wx.ListBox(self, choices=[trace_label(run) for run in runs], style=wx.LB_SINGLE)
+        self.run_list.SetName("Recent runs")
+        sizer.Add(self.run_list, 1, wx.LEFT | wx.RIGHT | wx.EXPAND, 10)
+        sizer.Add(wx.StaticText(self, label="&What happened:"), 0, wx.ALL, 10)
+        self.details = wx.TextCtrl(self, style=wx.TE_MULTILINE | wx.TE_READONLY)
+        self.details.SetName("Trace details")
+        sizer.Add(self.details, 2, wx.LEFT | wx.RIGHT | wx.EXPAND, 10)
+        self.status = wx.StaticText(self, label="" if runs else "Home Assistant has no recent runs recorded.")
+        sizer.Add(self.status, 0, wx.ALL | wx.EXPAND, 10)
+        close_button = wx.Button(self, wx.ID_CLOSE, "&Close")
+        sizer.Add(close_button, 0, wx.ALL | wx.ALIGN_RIGHT, 10)
+        self.SetSizer(sizer)
+        self.SetEscapeId(wx.ID_CLOSE)
+        self.CentreOnParent()
+        self.run_list.Bind(wx.EVT_LISTBOX, lambda _event: self.show_selected())
+        close_button.Bind(wx.EVT_BUTTON, lambda _event: self.EndModal(wx.ID_CLOSE))
+        self.Bind(wx.EVT_CLOSE, lambda _event: self.EndModal(wx.ID_CLOSE))
+        if runs:
+            self.run_list.SetSelection(0)
+            self.show_selected()
+        self.run_list.SetFocus()
+
+    def show_selected(self) -> None:
+        index = self.run_list.GetSelection()
+        if index == wx.NOT_FOUND or index >= len(self.runs):
+            return
+        run_id = str(self.runs[index]["run_id"])
+        try:
+            self.details.SetValue(run_network_task(
+                self, lambda: self.controller.trace_text(self.item, run_id), "Loading trace..."))
+            self.status.SetLabel("")
+        except (HomeAssistantRequestError, ValueError) as error:
+            self.details.SetValue("")
+            self.status.SetLabel(str(error))
 
 
 class AdministrationDialog(wx.Dialog):
@@ -287,10 +335,12 @@ class LiveAdministrationDialog(wx.Dialog):
         sizer.Add(self.details, 1, wx.ALL | wx.EXPAND, 10)
         actions = wx.BoxSizer(wx.HORIZONTAL)
         self.edit_button = wx.Button(self, label="&Edit...")
+        self.trace_button = wx.Button(self, label="&Traces...")
         self.refresh_button = wx.Button(self, label="&Refresh")
         close_button = wx.Button(self, wx.ID_CLOSE, "&Close")
         for button in (
             self.edit_button,
+            self.trace_button,
             self.refresh_button,
             close_button,
         ):
@@ -304,6 +354,7 @@ class LiveAdministrationDialog(wx.Dialog):
         self.section.Bind(wx.EVT_LISTBOX, self.on_section_change)
         self.list.Bind(wx.EVT_LISTBOX, self.on_item_change)
         self.edit_button.Bind(wx.EVT_BUTTON, self.on_edit)
+        self.trace_button.Bind(wx.EVT_BUTTON, self.on_traces)
         self.refresh_button.Bind(wx.EVT_BUTTON, self.on_refresh)
         close_button.Bind(wx.EVT_BUTTON, lambda _event: self.EndModal(wx.ID_CLOSE))
         self.Bind(wx.EVT_CLOSE, lambda _event: self.EndModal(wx.ID_CLOSE))
@@ -340,6 +391,7 @@ class LiveAdministrationDialog(wx.Dialog):
         item = self.selected_item()
         self.details.SetValue(item.configuration_text() if item else "No items in this category.")
         self.edit_button.Enable(bool(item and self.controller.can_edit(item)))
+        self.trace_button.Enable(bool(item and self.controller.can_trace(item)))
 
     def on_section_change(self, _event: wx.CommandEvent) -> None:
         self.refresh_items()
@@ -380,6 +432,21 @@ class LiveAdministrationDialog(wx.Dialog):
         except (HomeAssistantRequestError, ValueError) as error:
             self.status.SetLabel(str(error))
             self.announce(str(error))
+        self.list.SetFocus()
+
+    def on_traces(self, _event: wx.CommandEvent) -> None:
+        item = self.selected_item()
+        if item is None or not self.controller.can_trace(item):
+            return
+        try:
+            runs = run_network_task(self, lambda: self.controller.traces(item), "Loading traces...")
+        except (HomeAssistantRequestError, ValueError) as error:
+            self.status.SetLabel(str(error))
+            self.announce(str(error))
+            return
+        dialog = TraceDialog(self, self.controller, item, runs)
+        dialog.ShowModal()
+        dialog.Destroy()
         self.list.SetFocus()
 
     def on_refresh(self, _event: wx.CommandEvent) -> None:
