@@ -1,0 +1,214 @@
+# accessible-ha user guide
+
+accessible-ha is a keyboard and screen-reader friendly desktop client for Home Assistant. It connects to your existing Home Assistant installation; it is not a Home Assistant server.
+
+## Contents
+
+- [Installation](#installation)
+- [Getting started](#getting-started)
+- [Connection settings](#connection-settings)
+- [Main window](#main-window)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [Finding and controlling entities](#finding-and-controlling-entities)
+- [Favourites and views](#favourites-and-views)
+- [History and calendars](#history-and-calendars)
+- [Ask Assist](#ask-assist)
+- [Administration centre](#administration-centre)
+- [Developer tools](#developer-tools)
+- [Settings](#settings)
+- [Live updates](#live-updates)
+- [macOS notes](#macos-notes)
+- [Application updates](#application-updates)
+- [Troubleshooting and reporting problems](#troubleshooting-and-reporting-problems)
+
+## Installation
+
+Download the appropriate ZIP from the [latest release](https://github.com/kieranlittle667/accessible-ha/releases/latest).
+
+### Windows
+
+64-bit Windows 10 or later is required. Extract the entire ZIP to a folder you can write to, and run `accessible-ha.exe` from that folder. Do not run the executable from inside the ZIP or move it away from the bundled files.
+
+### macOS
+
+Choose the arm64 ZIP for Apple Silicon or the x86_64 ZIP for Intel Macs. Extract it and move accessible-ha.app to Applications, or to your own Applications folder if you cannot write to the system Applications folder. Open the app from there.
+
+Windows packages are not Authenticode-signed and Mac packages use a local signing identity rather than Apple notarisation. The operating system may display a trust warning. Only open packages obtained from a trusted source. Application update signatures are separate from operating-system code signing.
+
+## Getting started
+
+1. Open accessible-ha.
+2. Press Ctrl+Shift+C on Windows or Command+Shift+C on Mac, or choose Application > Connect to Home Assistant.
+3. Enter the base address of your Home Assistant server, such as `https://ha.example.com`.
+4. Choose **Sign in with browser**, sign in on Home Assistant's login page and return to the app.
+5. In the Views list, select Areas, All entities, or a device type such as Lights. Press Enter to open the view.
+6. Use the arrow keys to select an entity in Items.
+7. Press Enter or Space to perform its main action. To see the available actions first, use Shift+F10 on Windows or Option+M on Mac.
+
+For example, select a light and press Enter to toggle it. Press Shift+Enter to adjust its first available control, such as brightness. Use the actions menu to see other controls.
+
+## Connection settings
+
+The connection dialog contains:
+
+- **Home Assistant address:** the base URL of your server, not a dashboard or API endpoint.
+- **Home Assistant API token:** alternatively, create a long-lived access token in your Home Assistant user profile and paste it here.
+- **Private certificate file:** optional PEM or CRT certificate for a server using a private certificate authority. Trust is scoped to that address.
+- **Sign in with browser:** opens Home Assistant's login page. The app receives the authorisation result through a short-lived local loopback address.
+
+Browser sign-in stores a refresh token, not your Home Assistant password. Tokens are stored using Windows Credential Manager or macOS Keychain, not in ordinary preferences.
+
+HTTPS is recommended. Local HTTP is available after a warning, but exposes tokens and commands on the network. A normal account is sufficient for ordinary controls; administration requires the appropriate Home Assistant permissions.
+
+## Main window
+
+The window has two main lists:
+
+- **Views:** Logbook, Favourites, Areas, All entities and available entity-type views.
+- **Items:** the contents of the selected view.
+
+Tab and Shift+Tab move between controls. Use the arrow keys to navigate and type part of a name to jump to a matching row. Repeating a letter cycles through matching names. Press Enter in Views to move into the selected view.
+
+The Actions menu changes according to the selected item. The status bar shows the selected entity, its state and the available primary and secondary actions.
+
+## Keyboard shortcuts
+
+### Navigation and application commands
+
+| Action | Windows | Mac |
+|---|---|---|
+| Move between controls | Tab / Shift+Tab | Tab / Shift+Tab |
+| Move in a list | Up / Down | Up / Down |
+| First / last item | Home / End | Option+Up / Down |
+| Jump to a name | Type letters | Type letters |
+| Open a view | Enter | Return |
+| Go to view 1–9 | Ctrl+1–9 | Command+1–9 |
+| Move selected view up / down | Alt+Up / Down | Navigation menu |
+| Find entities | Ctrl+F | Command+F |
+| Connect | Ctrl+Shift+C | Command+Shift+C |
+| Refresh | F5 | Command+R |
+| Settings | Ctrl+, | Command+, |
+| Check for updates | Shift+F1 | Shift+F1 |
+
+### Entity and administration commands
+
+| Action | Windows | Mac |
+|---|---|---|
+| Main action | Enter / Space | Return / Space |
+| First adjustable control | Shift+Enter | Shift+Return |
+| More actions | Shift+F10 / Applications key | Option+M / VO+Shift+M |
+| Ask Assist | Ctrl+Shift+S | Command+Shift+S |
+| Administration centre | Ctrl+Shift+A | Command+Shift+A |
+| Developer tools | Ctrl+Shift+D | Command+Shift+D |
+
+VO means your VoiceOver modifier. The Actions menu also provides access to the selected entity's commands.
+
+## Finding and controlling entities
+
+Press Ctrl+F (Command+F on Mac), enter a name, area, entity type or state, and confirm. The matching entities appear in All entities. Clear the search to show everything again.
+
+Enter or Space performs the main action. Shift+Enter opens the first adjustable control, if available. More actions opens a menu of additional commands for that entity.
+
+Examples of available controls:
+
+- **Lights:** toggle, brightness and supported colour controls.
+- **Climate:** target temperature, HVAC mode and supported presets.
+- **Media players:** playback, volume, mute, tracks, shuffle, repeat and supported sound modes.
+- **Fans:** speed, oscillation and supported presets.
+- **Covers:** open, close, stop and supported position controls.
+- **Locks and alarm panels:** lock, unlock and supported arming or latch controls; enter a code where required.
+- **Scenes, scripts, buttons and automations:** activate, run, press or enable and disable as applicable.
+
+The actions depend on what the entity advertises. Some custom entities expose only their state. Use **View details** in the actions menu for entity information.
+
+Unlocking, opening a lock latch and opening a garage, gate or door cover require confirmation.
+
+## Favourites and views
+
+Select an entity, open More actions and choose **Add to favourites**. To remove it, choose **Remove from favourites**. Open the Favourites view to find saved entities.
+
+To reorder views, select a view and use Alt+Up or Alt+Down on Windows, or choose **Move selected view up** or **Move selected view down** in Navigation on Mac.
+
+Open Navigation > Settings to choose which entity-type views are shown. To include entities marked hidden, diagnostic or configuration by Home Assistant, use Navigation > Show hidden and diagnostic entities.
+
+## History and calendars
+
+Select an entity and choose **View history** in its actions menu. History shows the last 24 hours, newest first.
+
+Use Logbook to browse recent activity; up to 2,000 entries are retained in the app's list. Press Enter on an entry to review its details.
+
+For a calendar, choose **View upcoming events** to list events for the next 14 days.
+
+## Ask Assist
+
+Press Ctrl+Shift+S (Command+Shift+S on Mac), or choose Actions > Ask Assist. Enter a request for your configured Home Assistant conversation agent and read its response. Assist capabilities depend on the server and agent configuration.
+
+## Administration centre
+
+Open Administration > Administration centre. Choose a category from Manage, select an item and review its details. Use Tab to reach available commands.
+
+The connected administration centre provides:
+
+- **Dashboards:** view and edit supported JSON configuration. YAML dashboards are read-only.
+- **Automations and scripts:** create, edit, run, enable or disable and delete where supported; view automation traces.
+- **Notifications:** review and dismiss persistent notifications.
+- **Repairs:** review repair issues.
+- **System information:** inspect server information.
+- **Logs:** review warnings and the Home Assistant log.
+
+Configuration editing uses JSON rather than a visual editor. Integration and add-on management are not implemented. Administrative changes affect the real server; check the selected item before confirming.
+
+## Developer tools
+
+Open Administration > Developer tools. Select a tool and choose **Open selected tool**.
+
+- **States:** filter entities and inspect their state and attributes. Setting a represented state does not necessarily operate the physical device.
+- **Actions:** choose an action and its target entity, area or device, supply required fields and optional additional JSON data. Supported responses can be displayed.
+- **Events:** enter an event type and JSON data to fire an event.
+- **Templates:** enter a Home Assistant template, choose Render and read the result.
+
+Use a test instance for unfamiliar or potentially disruptive actions.
+
+## Settings
+
+Open Navigation > Settings (Ctrl+, on Windows or Command+, on Mac).
+
+- **Entity type views:** select which views are shown using Toggle shown or hidden.
+- **Global shortcut:** choose or configure a shortcut to bring accessible-ha to the foreground. Registration depends on the platform and whether another app already uses the shortcut.
+- **Automatically check GitHub for app updates:** choose Startup, Hourly, Every 6 hours, Every 12 hours, Daily, Weekly or Never.
+
+Confirm the dialog to save changes.
+
+## Live updates
+
+Entity state changes arrive over a WebSocket while connected. A background refresh every 60 seconds acts as a fallback. If the live connection drops, the app switches to 10-second polling and reports this in the status bar. Polling pauses when minimised. Use Application > Refresh for a manual refresh.
+
+## macOS notes
+
+accessible-ha has been tested with VoiceOver on macOS.
+
+Use Option+M or the VoiceOver context menu command for entity actions. Command+R refreshes; R by itself jumps to matching names.
+
+Allow Local Network access in System Settings > Privacy & Security > Local Network when connecting to a LAN server. Keychain prompts concern access to the stored token. Gatekeeper concerns the app's signing identity. Repeated Local Network prompts can occur with the current local signing arrangement; see [Mac permissions](MACOS_PERMISSIONS.md).
+
+## Application updates
+
+Open Help > Check for updates, or press Shift+F1. Help > Version history opens the release history. Automatic check frequency is configurable in Settings.
+
+Packaged versions from 0.2.3 require signed update metadata and matching package hashes. If using an older version, manually install a current trusted release rather than relying on its old updater.
+
+On Mac, install the app in Applications or your own Applications folder before updating; do not update a translocated copy or one on a disk image. Updates retain the previous app for recovery. See [Mac updater notes](MACOS_UPDATER.md) and [releasing](RELEASING.md) for recovery details.
+
+## Troubleshooting and reporting problems
+
+- **Cannot connect:** check the server address and whether Home Assistant is reachable. For a private CA, supply the appropriate certificate file.
+- **Missing entity:** check the search filter, hidden entity-type views and Navigation > Show hidden and diagnostic entities.
+- **Unavailable action:** check the entity's supported features and account permissions.
+- **Mac network or Keychain prompt:** review the permissions described above.
+- **Update fails:** use the latest release for a manual download or consult the updater logs and recovery notes.
+
+Report problems on [GitHub](https://github.com/kieranlittle667/accessible-ha/issues). Include your app, Home Assistant, operating system and screen reader versions, what you did and what happened. For entity problems, include the entity type or integration and whether the action works in Home Assistant's web interface.
+
+Update logs are in `Logs/Update.log` on Windows or `~/Library/Logs/accessible-ha/Update.log` on Mac. Remove tokens, private addresses, household details and other personal information before sharing logs.
+
+For security issues, use the [private reporting process](../SECURITY.md). See the [privacy policy](../PRIVACY.md) for information about stored data and network connections.

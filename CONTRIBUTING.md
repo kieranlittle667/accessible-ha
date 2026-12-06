@@ -5,13 +5,11 @@ screen reader. This project values predictable interaction over novelty: an
 ordinary native control with a clear label is usually preferable to a custom
 control that only looks polished.
 
-The project is currently private. Access, issue reporting and pull-request
-arrangements may change before a public release.
+The repository is public. Bug reports, feature requests and pull requests are welcome. Report security issues privately as described in [SECURITY.md](SECURITY.md).
 
 ## Before making a change
 
-1. Read the [README](README.md), particularly the project status and known
-   limitations.
+1. Read the [README](README.md), and the [user guide](docs/guide.md), particularly the known limitations.
 2. Check existing issues and pull requests to avoid duplicating work.
 3. For a large feature, agree the user experience before building it.
 4. Keep the change focused enough to review and test independently.
