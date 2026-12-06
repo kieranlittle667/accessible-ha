@@ -36,12 +36,31 @@ public release.
   information and logs. Developer Tools can inspect states, fire events and
   call actions, including actions that return a response.
 
-Live data refreshes in the background every 10 seconds while connected. Polling
-pauses when the app is minimised. Logbook keeps up to 2,000 entries, and lists
-aren't rebuilt when nothing has changed.
+Also available once connected:
 
-There are a few gaps. You still need a long-lived access token to sign in.
-Integration and add-on management aren't implemented. Dashboard, automation
+- **Ask Assist** (Ctrl+Shift+S on Windows, Cmd+Shift+S on macOS) sends a typed
+  request to Home Assistant's Assist conversation agent and shows its reply.
+- **View history** for an entity lists its recent state changes, and calendars
+  have a **View upcoming events** action (next 14 days). History covers the last 24 hours.
+- Climate, alarm panel, lock, fan and media player entities offer the extra
+  controls they advertise (target temperature, HVAC and preset modes, arming
+  with a code, open latch, oscillation, shuffle, repeat, sound mode and so on).
+  Unlocking, opening a lock latch, and opening garage, gate or door covers ask
+  for confirmation first.
+- Entities Home Assistant marks as hidden or as diagnostic or configuration
+  entities are left out of lists; a menu item shows them again.
+- Administration also covers automation traces, running, enabling and deleting
+  automations and scripts, creating new ones from JSON, persistent notifications,
+  repair issues, and the warnings and full Home Assistant log.
+- Developer Tools has a template tester, and area and device targets for actions.
+
+Entity changes arrive live over a WebSocket while it stays connected, with a
+slower 60-second background refresh as a safety net. If the live connection
+drops, the app returns to refreshing every 10 seconds and says so in the status
+bar. Polling pauses when the app is minimised. Logbook keeps up to 2,000
+entries, and lists aren't rebuilt when nothing has changed.
+
+There are a few gaps. Integration and add-on management aren't implemented. Dashboard, automation
 and script editing uses JSON text rather than a guided editor; YAML dashboards
 are read-only. Some custom entities will only show their state. See the
 [API notes](docs/HOME_ASSISTANT_API.md) for more detail.
@@ -61,10 +80,19 @@ Extract the whole ZIP. On Windows, run `accessible-ha.exe` from its folder.
 On macOS, move `accessible-ha.app` to Applications, or `~/Applications` if you
 don't have write access to `/Applications`, then open it there.
 
-Choose **Application > Connect to Home Assistant** and enter your server's
-base address and a long-lived access token from your Home Assistant profile.
-The app saves the token in Windows Credential Manager or macOS Keychain.
+Choose **Application > Connect to Home Assistant**, enter your server's base
+address, and choose **Sign in with browser**. Your browser opens Home Assistant's
+own login page and returns to the app through a short-lived local address
+(127.0.0.1) on this computer. The app keeps a refresh token, not your password,
+and renews its access automatically.
+
+Alternatively, paste a long-lived access token from your Home Assistant profile.
+Either credential is saved in Windows Credential Manager or macOS Keychain.
 Ordinary settings remember your address and preferences.
+
+If your server uses a certificate from a private authority, choose its
+certificate file in the same dialog; the app then trusts that file for this
+address only.
 
 Use HTTPS if you can. Local HTTP is available after a warning, but sends your
 token and commands unencrypted across the network. A normal Home Assistant
