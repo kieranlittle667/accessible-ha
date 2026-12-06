@@ -44,6 +44,7 @@ HIDDEN_DOMAINS_KEY = "hidden_domains"
 FAVOURITE_ENTITIES_KEY = "favourite_entities"
 SAVED_INSTANCE_URL_KEY = "saved_instance_url"
 SAVED_ALLOW_INSECURE_LOCAL_KEY = "saved_allow_insecure_local"
+SAVED_CA_FILE_KEY = "saved_ca_file"
 GLOBAL_HOTKEY_KEY = "global_hotkey"
 AUTO_REFRESH_INTERVAL_MS = 10_000
 UPDATE_CHECK_FREQUENCY_KEY = "update_check_frequency"
@@ -383,6 +384,7 @@ class MainFrame(wx.Frame):
             SAVED_ALLOW_INSECURE_LOCAL_KEY,
             "1" if settings.base_url.startswith("http://") else "0",
         )
+        self.config.Write(SAVED_CA_FILE_KEY, settings.ca_file)
         self.config.Flush()
 
     def _saved_connection_settings(self) -> ConnectionSettings | None:
@@ -391,7 +393,10 @@ class MainFrame(wx.Frame):
             return None
         allow_insecure = self.config.Read(SAVED_ALLOW_INSECURE_LOCAL_KEY, "0") == "1"
         try:
-            return ConnectionSettings.create(base_url, allow_insecure_local=allow_insecure)
+            return ConnectionSettings.create(
+                base_url, allow_insecure_local=allow_insecure,
+                ca_file=self.config.Read(SAVED_CA_FILE_KEY, ""),
+            )
         except ConnectionValidationError:
             return None
 
@@ -1104,7 +1109,7 @@ class MainFrame(wx.Frame):
             self._set_connection_status("A connection attempt is still in progress.", True)
             return
         saved = self.config.Read(SAVED_INSTANCE_URL_KEY, "https://homeassistant.local:8123")
-        dialog = ConnectionDialog(self, saved)
+        dialog = ConnectionDialog(self, saved, self.config.Read(SAVED_CA_FILE_KEY, ""))
         if dialog.ShowModal() == wx.ID_OK:
             settings, token = dialog.settings(), dialog.access_token()
             self.connection_in_progress = True

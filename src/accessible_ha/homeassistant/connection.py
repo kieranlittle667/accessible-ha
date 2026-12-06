@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import ipaddress
+import os
+import ssl
 from urllib.parse import urlparse
 
 
@@ -15,9 +17,14 @@ class ConnectionValidationError(ValueError):
 class ConnectionSettings:
     base_url: str
     allow_insecure_local: bool = False
+    # Optional PEM file of the certificate authority that signed a private
+    # server certificate. Verification stays on; this only adds a trusted root.
+    ca_file: str = ""
 
     @classmethod
-    def create(cls, base_url: str, allow_insecure_local: bool = False) -> "ConnectionSettings":
+    def create(
+        cls, base_url: str, allow_insecure_local: bool = False, ca_file: str = ""
+    ) -> "ConnectionSettings":
         normalized = base_url.strip().rstrip("/")
         if any(character.isspace() or ord(character) < 32 for character in normalized):
             raise ConnectionValidationError("The Home Assistant address cannot contain whitespace.")
@@ -49,7 +56,20 @@ class ConnectionSettings:
                 raise ConnectionValidationError(
                     "Unencrypted HTTP is allowed only for localhost or private-network addresses."
                 )
-        return cls(normalized, allow_insecure_local=allow_insecure_local)
+        ca_file = ca_file.strip()
+        if ca_file:
+            if parsed.scheme != "https":
+                raise ConnectionValidationError("A certificate file only applies to HTTPS addresses.")
+            _check_ca_file(ca_file)
+        return cls(normalized, allow_insecure_local=allow_insecure_local, ca_file=ca_file)
+
+    def ssl_context(self) -> ssl.SSLContext | None:
+        """A verifying context that also trusts ca_file; None means platform defaults."""
+        if not self.ca_file:
+            return None
+        context = ssl.create_default_context()
+        context.load_verify_locations(cafile=self.ca_file)
+        return context
 
     @property
     def websocket_url(self) -> str:
@@ -57,6 +77,17 @@ class ConnectionSettings:
         parsed = urlparse(self.base_url)
         scheme = "wss" if parsed.scheme == "https" else "ws"
         return parsed._replace(scheme=scheme, path="/api/websocket").geturl()
+
+
+def _check_ca_file(path: str) -> None:
+    if not os.path.isfile(path):
+        raise ConnectionValidationError("The certificate file could not be found.")
+    try:
+        ssl.create_default_context().load_verify_locations(cafile=path)
+    except (ssl.SSLError, OSError, ValueError) as error:
+        raise ConnectionValidationError(
+            "The certificate file could not be read. Choose a PEM certificate (.pem or .crt)."
+        ) from error
 
 
 def _is_local_address(hostname: str) -> bool:

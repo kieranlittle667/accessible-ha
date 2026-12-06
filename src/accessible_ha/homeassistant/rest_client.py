@@ -6,7 +6,7 @@ import json
 from http.client import HTTPException
 from urllib.parse import quote
 from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 from accessible_ha.homeassistant.connection import ConnectionSettings
 from accessible_ha.models import ActivityEntry, Entity
@@ -198,6 +198,13 @@ class HomeAssistantRestClient:
             configuration,
         )
 
+    def _open(self, request: Request):
+        context = self.connection.ssl_context()
+        if context is None:
+            return urlopen(request, timeout=30)  # module attribute, so tests can patch it
+        opener = build_opener(_NoAuthenticatedRedirects(), HTTPSHandler(context=context))
+        return opener.open(request, timeout=30)
+
     def websocket_command(self, command: dict[str, object]) -> object:
         from accessible_ha.homeassistant.websocket_client import HomeAssistantWebSocketClient
 
@@ -215,7 +222,7 @@ class HomeAssistantRestClient:
             },
         )
         try:
-            with urlopen(request, timeout=30) as response:
+            with self._open(request) as response:
                 raw = response.read(32 * 1024 * 1024 + 1)
                 if len(raw) > 32 * 1024 * 1024:
                     raise HomeAssistantRequestError("Home Assistant returned an oversized REST response.")
