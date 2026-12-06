@@ -11,6 +11,8 @@ from accessible_ha.homeassistant.live_controller import LiveEntityController
 from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError
 from accessible_ha.homeassistant.websocket_commands import (
     get_lovelace_configuration,
+    get_trace,
+    list_traces,
     list_lovelace_dashboards,
     save_lovelace_configuration,
     validate_automation_parts,
@@ -278,6 +280,31 @@ class LiveAdministrationController:
         singular = "Automation" if item.section == "Automations" else "Script"
         return f"{singular} configuration saved. {item.name}."
 
+    def can_trace(self, item: AdministrationItem) -> bool:
+        return item.section in self.SECTION_DOMAINS and self._find_entity(item.item_id) is not None
+
+    def traces(self, item: AdministrationItem) -> list[dict[str, object]]:
+        """Recent runs, newest first, as Home Assistant reports them."""
+        domain, config_id = self._trace_target(item)
+        runs = self.controller.client.websocket_command(list_traces(1, domain, config_id))
+        if not isinstance(runs, list):
+            raise HomeAssistantRequestError("Home Assistant returned an invalid trace list.")
+        runs = [run for run in runs if isinstance(run, dict) and isinstance(run.get("run_id"), str)]
+        return sorted(runs, key=lambda run: _trace_start(run), reverse=True)
+
+    def trace_text(self, item: AdministrationItem, run_id: str) -> str:
+        domain, config_id = self._trace_target(item)
+        trace = self.controller.client.websocket_command(get_trace(1, domain, config_id, run_id))
+        if not isinstance(trace, dict):
+            raise HomeAssistantRequestError("Home Assistant returned an invalid trace.")
+        return describe_trace(trace)
+
+    def _trace_target(self, item: AdministrationItem) -> tuple[str, str]:
+        config_id = self._configuration_id(item)
+        if config_id is None:
+            raise ValueError(f"{item.name} has no configuration ID, so Home Assistant keeps no traces for it.")
+        return self.SECTION_DOMAINS[item.section], config_id
+
     def _find_entity(self, entity_id: str) -> Entity | None:
         return next(
             (entity
@@ -348,3 +375,69 @@ def _log_entry_text(entry: dict[str, object]) -> str:
     count = entry.get("count")
     repeated = f" (occurred {count} times)" if isinstance(count, int) and count > 1 else ""
     return f"{level}: {source}{repeated}\n{message}".strip()
+
+
+def _trace_start(run: dict[str, object]) -> str:
+    timestamp = run.get("timestamp")
+    start = timestamp.get("start") if isinstance(timestamp, dict) else None
+    return start if isinstance(start, str) else ""
+
+
+def trace_label(run: dict[str, object]) -> str:
+    """One line for a list of runs: when, outcome, and where it stopped."""
+    state = str(run.get("script_execution") or run.get("state") or "unknown").replace("_", " ")
+    label = f"{_trace_start(run) or 'unknown time'}, {state}"
+    if run.get("error"):
+        label += f", error: {run['error']}"
+    elif run.get("last_step"):
+        label += f", last step {run['last_step']}"
+    return label
+
+
+_EXECUTION_WORDS = {
+    "finished": "ran to the end",
+    "failed_conditions": "stopped because a condition was not met",
+    "failed_single": "stopped because it was already running",
+    "failed_max_runs": "stopped because too many runs were already active",
+    "failed_disabled": "did not run because it was disabled",
+    "aborted": "was aborted",
+    "cancelled": "was cancelled",
+    "error": "stopped with an error",
+}
+
+
+def describe_trace(trace: dict[str, object]) -> str:
+    """Turn a trace/get payload into plain text a screen reader can walk through."""
+    timestamp = trace.get("timestamp") if isinstance(trace.get("timestamp"), dict) else {}
+    execution = str(trace.get("script_execution") or "")
+    lines = [
+        f"Started: {timestamp.get('start', 'unknown')}",
+        f"Finished: {timestamp.get('finish') or 'not finished'}",
+        f"Outcome: {_EXECUTION_WORDS.get(execution, execution.replace('_', ' ') or 'unknown')}",
+    ]
+    if trace.get("error"):
+        lines.append(f"Error: {trace['error']}")
+    context = trace.get("trigger")
+    if context:
+        lines.append(f"Trigger: {context}")
+    steps = trace.get("trace")
+    rows: list[tuple[str, str, str]] = []
+    if isinstance(steps, dict):
+        for path, entries in steps.items():
+            for entry in entries if isinstance(entries, list) else []:
+                if not isinstance(entry, dict):
+                    continue
+                result = entry.get("result")
+                if entry.get("error"):
+                    outcome = f"error: {entry['error']}"
+                elif isinstance(result, dict) and result.get("result") is False:
+                    outcome = "condition not met"
+                elif isinstance(result, dict) and result.get("result") is True:
+                    outcome = "condition met"
+                else:
+                    outcome = "ran"
+                rows.append((str(entry.get("timestamp", "")), str(path), outcome))
+    if rows:
+        lines.extend(("", "Steps in order:"))
+        lines.extend(f"{path}: {outcome}" for _when, path, outcome in sorted(rows))
+    return "\n".join(lines)
