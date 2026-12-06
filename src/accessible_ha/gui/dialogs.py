@@ -33,98 +33,6 @@ class AccessibleDialog(wx.Dialog):
             self.Destroy()
 
 
-class EntityActionDialog(AccessibleDialog):
-    def __init__(self, parent: wx.Window, entity: Entity) -> None:
-        super().__init__(parent, title=f"Actions for {entity.name}", size=(540, 440))
-        self.entity = entity
-        self.control_spec: AdjustableControl | None = None
-        self.value_control: wx.SpinCtrlDouble | wx.Choice | None = None
-        sizer = wx.BoxSizer(wx.VERTICAL)
-
-        details = wx.StaticText(
-            self,
-            label=f"{entity.spoken_label()}. Area: {entity.area}. Entity ID: {entity.entity_id}.",
-        )
-        sizer.Add(details, 0, wx.ALL | wx.EXPAND, 10)
-
-        actions_label = wx.StaticText(self, label="Available actions:")
-        sizer.Add(actions_label, 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
-        self.actions = wx.ListBox(self, choices=entity.available_actions(), style=wx.LB_SINGLE)
-        self.actions.SetSelection(0)
-        sizer.Add(self.actions, 1, wx.ALL | wx.EXPAND, 10)
-
-        self.value_sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(self.value_sizer, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM | wx.EXPAND, 10)
-
-        self.actions.Bind(wx.EVT_LISTBOX, self._on_action_change)
-        self.actions.Bind(wx.EVT_LISTBOX_DCLICK, self._activate_selected)
-        self.actions.Bind(wx.EVT_CHAR_HOOK, self._on_action_key)
-        self.finish_layout(sizer, self.actions)
-        self._render_value_control()
-
-    def _on_action_change(self, event: wx.CommandEvent) -> None:
-        self._render_value_control()
-        event.Skip()
-
-    def _render_value_control(self) -> None:
-        self.value_sizer.Clear(delete_windows=True)
-        self.value_control = None
-        self.control_spec = self.entity.control_for_action(self.selected_action())
-        if self.control_spec is not None:
-            label = self.control_spec.label
-            if self.control_spec.unit:
-                label = f"{label} ({self.control_spec.unit})"
-            self.value_sizer.Add(
-                wx.StaticText(self, label=f"&{label}:"),
-                0,
-                wx.BOTTOM,
-                4,
-            )
-            if self.control_spec.kind == "choice":
-                control = wx.Choice(self, choices=list(self.control_spec.choices))
-                selection = control.FindString(str(self.control_spec.value))
-                control.SetSelection(selection if selection != wx.NOT_FOUND else 0)
-                self.value_control = control
-            else:
-                minimum = self.control_spec.minimum if self.control_spec.minimum is not None else 0
-                maximum = self.control_spec.maximum if self.control_spec.maximum is not None else 100
-                control = wx.SpinCtrlDouble(
-                    self,
-                    min=minimum,
-                    max=maximum,
-                    initial=float(self.control_spec.value),
-                    inc=self.control_spec.step,
-                )
-                control.SetDigits(1 if self.control_spec.step < 1 else 0)
-                self.value_control = control
-            self.value_control.SetName(label)
-            self.value_control.MoveAfterInTabOrder(self.actions)
-            self.value_sizer.Add(self.value_control, 0, wx.EXPAND)
-        self.Layout()
-
-    def _activate_selected(self, _event: wx.Event) -> None:
-        if self.control_spec is not None and self.value_control is not None:
-            self.value_control.SetFocus()
-            return
-        self.EndModal(wx.ID_OK)
-
-    def _on_action_key(self, event: wx.KeyEvent) -> None:
-        if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
-            self._activate_selected(event)
-            return
-        event.Skip()
-
-    def selected_action(self) -> str:
-        return self.actions.GetStringSelection()
-
-    def selected_value(self) -> float | str | None:
-        if self.control_spec is None or self.value_control is None:
-            return None
-        if isinstance(self.value_control, wx.Choice):
-            return self.value_control.GetStringSelection()
-        return self.value_control.GetValue()
-
-
 class SecondaryControlDialog(AccessibleDialog):
     def __init__(self, parent: wx.Window, entity: Entity, control: AdjustableControl) -> None:
         super().__init__(parent, title=f"{control.action} for {entity.name}", size=(470, 250))
@@ -199,8 +107,8 @@ class ConnectionDialog(AccessibleDialog):
             self,
             label=(
                 "Enter the address of your Home Assistant instance. "
-                "For this development build, paste an API token from your Home Assistant "
-                f"profile. After a successful connection, it is saved securely in "
+                "Paste a long-lived access token from your Home Assistant profile "
+                "(Security tab, at the bottom). After a successful connection it is saved securely in "
                 f"{credential_store_label()}."
             ),
         )
