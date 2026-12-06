@@ -6,34 +6,51 @@ from typing import TypeVar
 
 import wx
 
+from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError
+
 
 T = TypeVar("T")
+
+
+class NetworkTaskCancelled(HomeAssistantRequestError):
+    """The user stopped waiting. Home Assistant may still have completed the request."""
 
 
 def run_network_task(parent: wx.Window, operation: Callable[[], T], message: str = "Waiting for Home Assistant...") -> T:
     """Wait in an accessible native modal loop, never in the wx event handler.
 
-    There is deliberately no retry or cancellation of submitted operations:
-    closing a socket does not cancel a service or configuration save on HA.
-    Transport timeouts bound the worker. Only the worker calls ``operation``.
+    The wait can be cancelled with the Cancel button or Escape so a slow or
+    unreachable server never traps keyboard focus. Cancelling only stops waiting:
+    closing a socket does not cancel a service or configuration save on HA, so
+    the request is never retried and its eventual result is ignored.
     """
-    dialog = wx.Dialog(parent, title="Home Assistant", style=wx.DEFAULT_DIALOG_STYLE & ~wx.CLOSE_BOX)
+    dialog = wx.Dialog(parent, title="Home Assistant")
     sizer = wx.BoxSizer(wx.VERTICAL)
     label = wx.StaticText(dialog, label=message)
     sizer.Add(label, 0, wx.ALL, 20)
+    cancel = wx.Button(dialog, wx.ID_CANCEL, "&Cancel")
+    sizer.Add(cancel, 0, wx.ALL | wx.ALIGN_RIGHT, 10)
     dialog.SetSizerAndFit(sizer)
     dialog.CentreOnParent()
-    dialog.SetEscapeId(wx.ID_NONE)
-    dialog.Bind(wx.EVT_CLOSE, lambda event: event.Veto() if event.CanVeto() else None)
+    dialog.SetEscapeId(wx.ID_CANCEL)
     outcome: list[T] = []
     errors: list[Exception] = []
+    state = {"cancelled": False}
+
+    def stop_waiting(_event: wx.Event) -> None:
+        state["cancelled"] = True
+        dialog.EndModal(wx.ID_CANCEL)
+
+    cancel.Bind(wx.EVT_BUTTON, stop_waiting)
+    dialog.Bind(wx.EVT_CLOSE, stop_waiting)
 
     def work() -> None:
         try:
             outcome.append(operation())
         except Exception as error:
             errors.append(error)
-        wx.CallAfter(dialog.EndModal, wx.ID_OK)
+        if not state["cancelled"]:
+            wx.CallAfter(lambda: None if state["cancelled"] else dialog.EndModal(wx.ID_OK))
 
     # Start only once the modal event loop is running, including with fast mocks.
     wx.CallAfter(lambda: threading.Thread(target=work, daemon=True).start())
@@ -41,6 +58,10 @@ def run_network_task(parent: wx.Window, operation: Callable[[], T], message: str
         dialog.ShowModal()
     finally:
         dialog.Destroy()
+    if state["cancelled"]:
+        raise NetworkTaskCancelled(
+            "Stopped waiting for Home Assistant. It may still have completed the request, so check before repeating it."
+        )
     if errors:
         raise errors[0]
     return outcome[0]
