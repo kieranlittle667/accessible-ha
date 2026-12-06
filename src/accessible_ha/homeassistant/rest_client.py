@@ -32,6 +32,9 @@ class HomeAssistantRestClient:
     def __init__(self, connection: ConnectionSettings, access_token: str) -> None:
         self.connection = connection
         self._access_token = access_token
+        # Filled by entity_areas() from the same registry read.
+        self.hidden_entity_ids: set[str] = set()
+        self.entity_categories: dict[str, str] = {}
 
     def states(self) -> list[Entity]:
         data = self._request("GET", "/api/states")
@@ -84,14 +87,22 @@ class HomeAssistantRestClient:
         device_areas = {row["id"]: row.get("area_id") for row in devices
                         if isinstance(row, dict) and isinstance(row.get("id"), str)}
         result = {}
+        hidden: set[str] = set()
+        categories: dict[str, str] = {}
         for row in entities:
             if not isinstance(row, dict) or not isinstance(row.get("entity_id"), str):
                 continue
+            if row.get("hidden_by"):
+                hidden.add(row["entity_id"])
+            if isinstance(row.get("entity_category"), str) and row["entity_category"]:
+                categories[row["entity_id"]] = row["entity_category"]
             device_id = row.get("device_id")
             inherited = device_areas.get(device_id) if isinstance(device_id, str) else None
             area_id = row.get("area_id") or inherited
             if isinstance(area_id, str) and area_id in area_names:
                 result[row["entity_id"]] = area_names[area_id]
+        self.hidden_entity_ids = hidden
+        self.entity_categories = categories
         return result
 
     def action_descriptions(self) -> dict[str, object]:

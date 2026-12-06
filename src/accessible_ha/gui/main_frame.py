@@ -42,6 +42,7 @@ VIEW_LABELS = CORE_VIEW_LABELS
 VIEW_ORDER_KEY = "view_order_v2"
 HIDDEN_DOMAINS_KEY = "hidden_domains"
 FAVOURITE_ENTITIES_KEY = "favourite_entities"
+SHOW_BACKGROUND_ENTITIES_KEY = "show_hidden_and_diagnostic_entities"
 SAVED_INSTANCE_URL_KEY = "saved_instance_url"
 SAVED_ALLOW_INSECURE_LOCAL_KEY = "saved_allow_insecure_local"
 GLOBAL_HOTKEY_KEY = "global_hotkey"
@@ -83,6 +84,7 @@ class MainFrame(wx.Frame):
         self.global_hotkey_id = wx.NewIdRef()
         self.global_hotkey_registered = False
         self.hidden_domains = self._load_hidden_domains()
+        self.show_background_entities = self.config.Read(SHOW_BACKGROUND_ENTITIES_KEY, "0") == "1"
         self.entity_collection = (
             self.controller.cached_entities() if isinstance(self.controller, LiveEntityController)
             else self.controller.refresh()
@@ -199,6 +201,11 @@ class MainFrame(wx.Frame):
         navigation.AppendSeparator()
         find = navigation.Append(-1, "Find entities...\tCtrl+F")
         self.Bind(wx.EVT_MENU, self.on_find, find)
+        self.background_menu_item = navigation.AppendCheckItem(
+            -1, "Show hidden and diagnostic entities"
+        )
+        self.background_menu_item.Check(self.show_background_entities)
+        self.Bind(wx.EVT_MENU, self.on_toggle_background_entities, self.background_menu_item)
         settings = navigation.Append(-1, "Settings...\tCtrl+,")
         self.Bind(wx.EVT_MENU, self.on_view_settings, settings)
         bar.Append(navigation, "&Navigation")
@@ -451,11 +458,11 @@ class MainFrame(wx.Frame):
         if view == "Favourites":
             self.items = entities.favorites()
         elif view == "Areas":
-            self.items = entities.grouped_by_area()
+            self.items = self._visible(entities.grouped_by_area())
         elif view == "All entities":
-            self.items = entities.search(self.search_query)
+            self.items = self._visible(entities.search(self.search_query))
         elif view in self.domain_views:
-            self.items = entities.in_domains(self.domain_views[view])
+            self.items = self._visible(entities.in_domains(self.domain_views[view]))
         else:
             try:
                 self.items = sort_activity(
@@ -483,6 +490,26 @@ class MainFrame(wx.Frame):
             )
         self._sync_item_list(labels, selection)
         self.update_action_menu()
+
+    def _visible(self, entities: list[Entity]) -> list[Entity]:
+        """Leave out hidden, diagnostic and config entities unless asked for."""
+        if self.show_background_entities:
+            return entities
+        return [entity for entity in entities if not entity.is_background]
+
+    def on_toggle_background_entities(self, _event: wx.CommandEvent | None) -> None:
+        self.show_background_entities = not self.show_background_entities
+        self.config.Write(SHOW_BACKGROUND_ENTITIES_KEY, "1" if self.show_background_entities else "0")
+        self.config.Flush()
+        self.background_menu_item.Check(self.show_background_entities)
+        self.refresh_views()
+        message = (
+            "Showing hidden and diagnostic entities."
+            if self.show_background_entities
+            else "Hiding hidden and diagnostic entities."
+        )
+        self.status_bar.SetStatusText(message)
+        self.announce_after_focus(message)
 
     def _sync_item_list(self, labels: list[str], selection: int) -> None:
         current_labels = list(self.item_list.GetStrings())
