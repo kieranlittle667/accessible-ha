@@ -151,6 +151,7 @@ class Entity:
                         choices=tuple(str(option) for option in options)
                     )
                 )
+        controls.extend(self._additional_controls())
         return controls
 
     def _climate_controls(self) -> list[AdjustableControl]:
@@ -186,6 +187,121 @@ class Entity:
                     choices=tuple(str(option) for option in options),
                 ))
         return controls
+
+    def _has_feature(self, flag: int) -> bool:
+        """Strict feature test: a missing bitmask means the feature is absent."""
+        features = self.attributes.get("supported_features")
+        return isinstance(features, int) and bool(features & flag)
+
+    def _additional_controls(self) -> list[AdjustableControl]:
+        a = self.attributes
+        controls: list[AdjustableControl] = []
+
+        def choice(action: str, label: str, options_key: str, current) -> None:
+            options = a.get(options_key)
+            if isinstance(options, (list, tuple)) and options:
+                controls.append(AdjustableControl(
+                    action, label, "choice", str(current or options[0]),
+                    choices=tuple(str(option) for option in options),
+                ))
+
+        if self.domain == "light":
+            modes = a.get("supported_color_modes") or []
+            low, high = a.get("min_color_temp_kelvin"), a.get("max_color_temp_kelvin")
+            if (isinstance(modes, (list, tuple)) and "color_temp" in modes
+                    and isinstance(low, (int, float)) and isinstance(high, (int, float))):
+                current = a.get("color_temp_kelvin")
+                controls.append(AdjustableControl(
+                    "Set colour temperature", "Colour temperature", "number",
+                    float(current) if isinstance(current, (int, float)) else float(low),
+                    float(low), float(high), 50, "kelvin",
+                ))
+            choice("Set effect", "Effect", "effect_list", a.get("effect"))
+        elif self.domain == "fan":
+            choice("Set fan preset", "Preset", "preset_modes", a.get("preset_mode"))
+        elif self.domain == "valve" and self._has_feature(4) and isinstance(
+                a.get("current_position"), (int, float)):
+            controls.append(AdjustableControl(
+                "Set valve position", "Open percentage", "number",
+                float(a["current_position"]), 0, 100, unit="percent"))
+        elif self.domain == "vacuum":
+            choice("Set cleaning power", "Cleaning power", "fan_speed_list", a.get("fan_speed"))
+        elif self.domain == "humidifier":
+            target = a.get("humidity")
+            if isinstance(target, (int, float)):
+                controls.append(AdjustableControl(
+                    "Set humidity", "Target humidity", "number", float(target),
+                    float(a.get("min_humidity", 0)), float(a.get("max_humidity", 100)),
+                    unit="percent"))
+            choice("Set humidifier mode", "Mode", "available_modes", a.get("mode"))
+        elif self.domain == "water_heater":
+            target = a.get("temperature")
+            if isinstance(target, (int, float)):
+                controls.append(AdjustableControl(
+                    "Set water temperature", "Target temperature", "number", float(target),
+                    float(a.get("min_temp", 30)), float(a.get("max_temp", 70)), 1,
+                    str(a.get("temperature_unit") or "degrees")))
+            choice("Set operation mode", "Operation mode", "operation_list", a.get("operation_mode"))
+        elif self.domain in {"text", "input_text"}:
+            controls.append(AdjustableControl("Set text", "Text", "text", self.state))
+        elif self.domain == "alarm_control_panel" and self._alarm_needs_code():
+            if self.state.startswith("armed") or self.state in {"triggered", "pending", "arming"}:
+                controls.append(AdjustableControl("Disarm", "Code", "code", ""))
+            else:
+                for action, flag in self._ALARM_ARMING:
+                    if self._has_feature(flag):
+                        controls.append(AdjustableControl(action, "Code", "code", ""))
+        return controls
+
+    _ALARM_ARMING = (("Arm home", 1), ("Arm away", 2), ("Arm night", 4))
+
+    def _alarm_needs_code(self) -> bool:
+        return self.attributes.get("code_format") is not None
+
+    def _additional_actions(self) -> list[str] | None:
+        """Actions for domains without a dedicated branch in available_actions."""
+        power = "Turn off" if self.state == "on" else "Turn on"
+        if self.domain in {"siren", "humidifier", "water_heater"}:
+            return [power]
+        if self.domain == "valve":
+            actions = []
+            if self._has_feature(1):
+                actions.append("Open valve")
+            if self._has_feature(2):
+                actions.append("Close valve")
+            if self._has_feature(8):
+                actions.append("Stop valve")
+            return actions
+        if self.domain == "vacuum":
+            actions = []
+            if self._has_feature(8192):
+                actions.append("Start cleaning")
+            if self._has_feature(4):
+                actions.append("Pause cleaning")
+            if self._has_feature(8):
+                actions.append("Stop cleaning")
+            if self._has_feature(16):
+                actions.append("Return to dock")
+            if self._has_feature(512):
+                actions.append("Locate")
+            return actions
+        if self.domain == "lawn_mower":
+            actions = []
+            if self._has_feature(1):
+                actions.append("Start mowing")
+            if self._has_feature(2):
+                actions.append("Pause mowing")
+            if self._has_feature(4):
+                actions.append("Return to dock")
+            return actions
+        if self.domain == "alarm_control_panel":
+            disarm = self.state.startswith("armed") or self.state in {"triggered", "pending", "arming"}
+            if self._alarm_needs_code():
+                return []  # Code-entry controls are listed as adjustable controls.
+            if disarm:
+                return ["Disarm"]
+            return [action for action, flag in self._ALARM_ARMING if self._has_feature(flag)]
+        return None
 
     def supports_media_feature(self, flag: int) -> bool:
         return self.domain == "media_player" and self.supports_feature(flag)
@@ -230,6 +346,8 @@ class Entity:
         elif action == "Set value":
             self.state = _format_number(float(value))
         elif action == "Choose option":
+            self.state = str(value)
+        elif action == "Set text":
             self.state = str(value)
         else:
             raise ValueError(f"Action has no adjustable value: {action}")
@@ -387,8 +505,12 @@ class Entity:
             actions = ["Turn off" if self.state == "on" else "Turn on"]
             return [*actions, *(control.action for control in self.adjustable_controls()), favorite_action, "View details"]
         if self.domain in {"switch", "fan", "input_boolean"}:
+            extra = []
+            if self.domain == "fan" and self._has_feature(2):
+                extra.append("Stop oscillating" if self.attributes.get("oscillating") else "Start oscillating")
             return [
                 "Turn off" if self.state == "on" else "Turn on",
+                *extra,
                 *(control.action for control in self.adjustable_controls()),
                 favorite_action,
                 "View details",
@@ -404,7 +526,10 @@ class Entity:
             return [*(c.action for c in self.adjustable_controls()), *power,
                     favorite_action, "View details"]
         if self.domain == "lock":
-            return ["Unlock" if self.state == "locked" else "Lock", favorite_action, "View details"]
+            actions = ["Unlock" if self.state == "locked" else "Lock"]
+            if self._has_feature(1):
+                actions.append("Open latch")
+            return [*actions, favorite_action, "View details"]
         if self.domain in {"scene", "script"}:
             return ["Activate", favorite_action, "View details"]
         if self.domain == "automation":
@@ -414,6 +539,10 @@ class Entity:
             return [*actions, favorite_action, "View details"]
         if self.domain in {"button", "input_button"}:
             return ["Press", favorite_action, "View details"]
+        more = self._additional_actions()
+        if more is not None:
+            return [*more, *(control.action for control in self.adjustable_controls()),
+                    favorite_action, "View details"]
         return [*(control.action for control in self.adjustable_controls()), favorite_action, "View details"]
 
     def primary_action(self) -> str:
