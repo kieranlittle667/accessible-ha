@@ -88,6 +88,7 @@ The Actions menu changes according to the selected item. The status bar shows th
 | Connect | Ctrl+Shift+C | Command+Shift+C |
 | Refresh | F5 | Command+R |
 | Settings | Ctrl+, | Command+, |
+| Check for updates | Shift+F1 | Shift+F1 |
 
 ### Entity and administration commands
 
@@ -192,7 +193,7 @@ Allow Local Network access in System Settings > Privacy & Security > Local Netwo
 
 ## Application updates
 
-Open Help > Check for updates. Help > Version history opens the release history. Automatic check frequency is configurable in Settings.
+Open Help > Check for updates, or press Shift+F1. Help > Version history opens the release history. Automatic check frequency is configurable in Settings.
 
 Packaged versions from 0.2.3 require signed update metadata and matching package hashes. If using an older version, manually install a current trusted release rather than relying on its old updater.
 

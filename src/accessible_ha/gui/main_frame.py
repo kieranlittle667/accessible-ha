@@ -253,11 +253,12 @@ class MainFrame(wx.Frame):
         bar.Append(administration, "Ad&ministration")
 
         help_menu = wx.Menu()
-        check_updates = help_menu.Append(-1, "Check for &updates...")
+        check_updates = help_menu.Append(-1, "Check for &updates...	Shift+F1")
         version_history = help_menu.Append(-1, "&Version history...")
         help_menu.AppendSeparator()
         project_page = help_menu.Append(-1, "accessible-ha on &GitHub")
         about = help_menu.Append(wx.ID_ABOUT, "&About accessible-ha")
+        self.check_updates_menu_item = check_updates
         self.Bind(wx.EVT_MENU, self.on_check_for_updates, check_updates)
         self.Bind(wx.EVT_MENU, self.on_version_history, version_history)
         self.Bind(wx.EVT_MENU, lambda _event: webbrowser.open(PROJECT_URL), project_page)
