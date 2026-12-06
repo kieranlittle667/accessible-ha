@@ -1,6 +1,9 @@
 # Home Assistant API compatibility
 
-The client uses a long-lived access token against the supplied base URL. HTTPS
+The client uses a bearer token against the supplied base URL: either a
+long-lived access token, or an access token obtained by browser sign-in
+(OAuth, loopback redirect on 127.0.0.1) and renewed from a stored refresh token
+when Home Assistant answers 401. HTTPS
 is the default. Local HTTP needs explicit opt-in. REST requests use bearer
 authentication; WebSockets authenticate before commands are sent.
 Authenticated REST redirects are rejected so a token cannot be forwarded to
@@ -22,6 +25,18 @@ another address or an unencrypted endpoint. Enter the direct HA base address.
 | Automations | UI config REST endpoints | Requires the automation's configuration ID |
 | Configuration validation | `validate_config` | Checks automation trigger/condition/action lists and script sequences before saving |
 | System information / logs | `GET /api/config`, `system_log/list` | Read-only Administration items |
+| Live state | `subscribe_events` (`state_changed`) | One persistent socket, auth then one subscription plus pings; reconnects with backoff |
+| Full log | `GET /api/error_log` | Size-bounded; shown in Administration |
+| Traces | `trace/list`, `trace/get` | Automation and script run traces |
+| Run / toggle / delete | `automation.trigger`, `script.turn_on`, `*.turn_on/off`, `DELETE /api/config/{kind}/config/{id}` | Lifecycle controls; deletion asks first |
+| Notifications / repairs | `persistent_notification/get`, `persistent_notification.dismiss`, `repairs/list_issues` | Administration sections |
+| Templates | `POST /api/template` | Developer Tools template tester |
+| History | `GET /api/history/period/{timestamp}` | Per-entity recent changes |
+| Calendars | `GET /api/calendars/{entity_id}` | Upcoming events (next 14 days) |
+| Assist | `conversation/process` | Ask Assist dialog |
+| Hidden / diagnostic entities | entity registry `hidden_by`, `entity_category` | Filtered from lists unless shown |
+| Developer targets | area and device registries | Area and device targets in action calls |
+| Browser sign-in | `/auth/authorize`, `/auth/token` | Authorisation code and refresh-token grants |
 
 ## Error handling and refresh
 
@@ -32,8 +47,10 @@ and closes the connection after completion or failure. REST requests have a
 timeouts and transport errors produce messages usable by the native interface.
 Mutating operations are never automatically replayed.
 
-Entity and Logbook refreshes use polling, not a persistent event subscription.
-Only the selected view is polled. Minimising pauses polling; restoring or
+Entity changes are pushed over the `state_changed` subscription while it is
+connected; the selected view is also refreshed every 60 seconds as a safety
+net. If the subscription is lost, polling returns to every ten seconds. Logbook
+is still polled. Only the selected view is polled. Minimising pauses polling; restoring or
 pressing Refresh schedules background work. Lists retain the selected logical
 item. Entity actions complete asynchronously and schedule a refresh. Background
 results from an old connection do not replace the current connection's state.
@@ -50,12 +67,12 @@ may lag area changes by up to a minute while entity views are active.
   the save endpoint; part validation is not a substitute for it.
 - Automatically generated dashboards without saved configuration can report
   that no configuration exists. This client does not take ownership implicitly.
-- OAuth helpers and event-subscription message builders exist, but browser login
-  and continuous WebSocket subscriptions are not integrated into the UI.
+- Browser sign-in and the live subscription have only been exercised against
+  mocks. Check them against your own Home Assistant before relying on them.
 - Integration setup, Supervisor/add-on management and guided configuration
   creation/deletion are not implemented. Demo operations only modify sample data.
-- Device- and area-based developer targets can be supplied as additional service
-  data; the native target picker currently selects one entity. Custom selectors
+- Area and device targets are available in Developer Tools; other screens
+  act on one entity. Custom selectors
   use text fields rather than integration-specific native controls.
 - A network timeout can occur after HA accepted an action. Check its state before
   repeating a command.
