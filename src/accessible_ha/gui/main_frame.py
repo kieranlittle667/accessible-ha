@@ -576,7 +576,12 @@ class MainFrame(wx.Frame):
             else:
                 self.on_primary_action(None)
             return
-        if event.GetKeyCode() == wx.WXK_SPACE and not event.ControlDown() and not event.AltDown():
+        if (
+            event.GetKeyCode() == wx.WXK_SPACE
+            and not event.ControlDown()
+            and not event.AltDown()
+            and not self._typeahead_in_progress(self.item_list)
+        ):
             self.on_primary_action(None)
             return
         if (
@@ -631,6 +636,20 @@ class MainFrame(wx.Frame):
             return False
         key = event.GetKeyCode()
         return key in (ord("M"), ord("m"))
+
+    def _typeahead_in_progress(self, target: wx.ListBox, now: float | None = None) -> bool:
+        """True while the user is part-way through typing a name in this list.
+
+        Space is both "run the main action" and a character in multi-word names
+        such as "front door". Without this check, typing "front door" would run
+        the action of the item matching "front" (for example unlock a door).
+        """
+        if self.typeahead_target is not target or not self.typeahead_text:
+            return False
+        if self.typeahead_last_at is None:
+            return False
+        current_time = time.monotonic() if now is None else now
+        return current_time - self.typeahead_last_at <= TYPEAHEAD_RESET_SECONDS
 
     def _handle_typeahead_key(self, event: wx.KeyEvent, target: wx.ListBox) -> bool:
         if event.ControlDown() or event.AltDown() or event.MetaDown():

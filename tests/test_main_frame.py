@@ -503,6 +503,37 @@ class MainFrameTests(unittest.TestCase):
         primary.assert_called_once_with(None)
         frame.Destroy()
 
+    def test_space_while_typing_a_name_does_not_run_the_action(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
+        frame.item_list.Set(["Front door", "Front door lock", "Frontier"])
+        frame._select_by_typeahead(frame.item_list, "f")
+        with (
+            patch.object(frame, "on_primary_action") as primary,
+            patch.object(frame, "_select_by_typeahead", return_value=True) as typeahead,
+        ):
+            space = Mock()
+            space.GetKeyCode.return_value = wx.WXK_SPACE
+            space.GetUnicodeKey.return_value = ord(" ")
+            space.ControlDown.return_value = False
+            space.AltDown.return_value = False
+            space.MetaDown.return_value = False
+            space.ShiftDown.return_value = False
+            frame.on_item_key(space)
+        primary.assert_not_called()
+        typeahead.assert_called_once_with(frame.item_list, " ")
+        frame.Destroy()
+
+    def test_space_runs_the_action_again_once_typeahead_has_expired(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
+        frame.item_list.Set(["Front door"])
+        frame._select_by_typeahead(frame.item_list, "f", now=1.0)
+        self.assertTrue(frame._typeahead_in_progress(frame.item_list, now=1.5))
+        self.assertFalse(frame._typeahead_in_progress(frame.item_list, now=5.0))
+        self.assertFalse(frame._typeahead_in_progress(frame.views, now=1.5))
+        frame.Destroy()
+
     def test_shift_f10_and_applications_key_open_more_actions(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
         self.addCleanup(self._destroy_frame, frame)
