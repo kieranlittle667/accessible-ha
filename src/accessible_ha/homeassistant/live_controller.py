@@ -110,6 +110,8 @@ class LiveEntityController:
             "Next track": ("media_player", "media_next_track", None),
             "Mute": ("media_player", "volume_mute", {"is_volume_muted": True}),
             "Unmute": ("media_player", "volume_mute", {"is_volume_muted": False}),
+            "Turn shuffle on": ("media_player", "shuffle_set", {"shuffle": True}),
+            "Turn shuffle off": ("media_player", "shuffle_set", {"shuffle": False}),
         }
         if action in mapping:
             return mapping[action]
@@ -121,6 +123,10 @@ class LiveEntityController:
             return "climate", "set_temperature", {"temperature": float(value)}
         if action == "Set volume":
             return "media_player", "volume_set", {"volume_level": float(value) / 100}
+        if action == "Set sound mode":
+            return "media_player", "select_sound_mode", {"sound_mode": str(value)}
+        if action == "Set repeat":
+            return "media_player", "repeat_set", {"repeat": str(value)}
         if action == "Select input":
             return "media_player", "select_source", {"source": str(value)}
         if action == "Set speed":

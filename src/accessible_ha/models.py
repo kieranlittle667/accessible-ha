@@ -19,6 +19,9 @@ MEDIA_FEATURE_TURN_OFF = 256
 MEDIA_FEATURE_PLAY = 16_384
 MEDIA_FEATURE_STOP = 4_096
 MEDIA_FEATURE_SELECT_SOURCE = 2_048
+MEDIA_FEATURE_SHUFFLE_SET = 32_768
+MEDIA_FEATURE_SELECT_SOUND_MODE = 65_536
+MEDIA_FEATURE_REPEAT_SET = 262_144
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,6 +121,20 @@ class Entity:
                         choices=tuple(str(source) for source in sources),
                     )
                 )
+        if self.domain == "media_player":
+            modes = self.attributes.get("sound_mode_list")
+            if (isinstance(modes, (list, tuple)) and modes
+                    and self.supports_media_feature(MEDIA_FEATURE_SELECT_SOUND_MODE)):
+                controls.append(AdjustableControl(
+                    "Set sound mode", "Sound mode", "choice",
+                    str(self.attributes.get("sound_mode") or modes[0]),
+                    choices=tuple(str(mode) for mode in modes),
+                ))
+            if self.supports_media_feature(MEDIA_FEATURE_REPEAT_SET):
+                controls.append(AdjustableControl(
+                    "Set repeat", "Repeat", "choice", str(self.attributes.get("repeat") or "off"),
+                    choices=("off", "all", "one"),
+                ))
         if self.domain == "fan" and isinstance(self.attributes.get("percentage"), (int, float)):
             controls.append(
                 AdjustableControl(
@@ -186,6 +203,10 @@ class Entity:
             self.attributes["volume_level"] = max(0, min(100, float(value))) / 100
         elif action == "Select input":
             self.attributes["source"] = str(value)
+        elif action == "Set sound mode":
+            self.attributes["sound_mode"] = str(value)
+        elif action == "Set repeat":
+            self.attributes["repeat"] = str(value)
         elif action == "Set speed":
             percentage = max(0, min(100, round(float(value))))
             self.attributes["percentage"] = percentage
@@ -326,6 +347,9 @@ class Entity:
             if self.supports_media_feature(MEDIA_FEATURE_VOLUME_MUTE):
                 muted = bool(self.attributes.get("is_volume_muted"))
                 actions.append("Unmute" if muted else "Mute")
+            if self.supports_media_feature(MEDIA_FEATURE_SHUFFLE_SET):
+                shuffling = bool(self.attributes.get("shuffle"))
+                actions.append("Turn shuffle off" if shuffling else "Turn shuffle on")
             return [
                 *actions,
                 *(control.action for control in self.adjustable_controls()),
