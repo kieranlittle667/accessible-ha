@@ -217,6 +217,8 @@ class MainFrame(wx.Frame):
             -1, "No secondary control\tShift+Return"
         )
         self.more_actions_menu_item = actions.Append(-1, self._more_actions_menu_label())
+        assist_item = actions.Append(-1, "Ask Assist...\tCtrl+Shift+S")
+        self.Bind(wx.EVT_MENU, self.on_assist, assist_item)
         self.Bind(wx.EVT_MENU, self.on_primary_action, self.primary_menu_item)
         self.Bind(wx.EVT_MENU, self.on_secondary_action, self.secondary_menu_item)
         self.Bind(wx.EVT_MENU, self.on_item_context_menu, self.more_actions_menu_item)
@@ -1246,6 +1248,20 @@ class MainFrame(wx.Frame):
             self._apply_favourites()
             self.rebuild_view_list(self.current_view())
             self.refresh_views()
+        self.item_list.SetFocus()
+
+    def on_assist(self, _event: wx.CommandEvent | None) -> None:
+        from accessible_ha.gui.assist import AssistDialog
+
+        if not isinstance(self.controller, LiveEntityController):
+            message = "Connect to Home Assistant before using Assist."
+            self.status_bar.SetStatusText(message)
+            self.announce_after_focus(message)
+            return
+        dialog = AssistDialog(self, self.controller.client, lambda text: self.speech.speak(text))
+        dialog.ShowModal()
+        dialog.Destroy()
+        self._request_auto_refresh(queue_if_busy=True)
         self.item_list.SetFocus()
 
     def on_developer_tools(self, _event: wx.CommandEvent) -> None:

@@ -108,3 +108,12 @@ def get_persistent_notifications(message_id: int) -> dict[str, Any]:
 
 def list_repairs(message_id: int) -> dict[str, Any]:
     return {"id": message_id, "type": "repairs/list_issues"}
+
+def process_conversation(
+    message_id: int, text: str, conversation_id: str | None = None
+) -> dict[str, Any]:
+    """Send text to Assist (Home Assistant's conversation agent)."""
+    command: dict[str, Any] = {"id": message_id, "type": "conversation/process", "text": text}
+    if conversation_id:
+        command["conversation_id"] = conversation_id
+    return command
