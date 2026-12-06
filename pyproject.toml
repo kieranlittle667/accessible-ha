@@ -23,6 +23,7 @@ classifiers = [
     "Topic :: Home Automation",
 ]
 dependencies = [
+    "certifi>=2026.11.20",
     "cryptography>=50.0.1",
     "keyring>=25.7.0",
     "pyobjc-framework-Cocoa>=12.2.2; sys_platform == 'darwin'",
