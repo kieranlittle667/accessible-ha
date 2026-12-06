@@ -53,7 +53,7 @@ class NotificationTests(unittest.TestCase):
             self.assertIn(expected, text)
 
     def test_invalid_responses_raise(self) -> None:
-        for section, bad in (("Notifications", []), ("Repairs", {"issues": "x"})):
+        for section, bad in (("Notifications", "nope"), ("Repairs", {"issues": "x"})):
             controller, _ = _controller(bad)
             with self.subTest(section=section), self.assertRaises(HomeAssistantRequestError):
                 controller.items(section)

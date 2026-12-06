@@ -229,10 +229,15 @@ class LiveAdministrationController:
 
     def _notification_items(self) -> list[AdministrationItem]:
         data = self.controller.client.websocket_command(get_persistent_notifications(1))
-        if not isinstance(data, dict):
+        # Current Home Assistant returns a list; older versions a dict keyed by id.
+        if isinstance(data, dict):
+            rows = list(data.items())
+        elif isinstance(data, list):
+            rows = [(str(index), row) for index, row in enumerate(data)]
+        else:
             raise HomeAssistantRequestError("Home Assistant returned invalid notifications.")
         items = []
-        for key, row in data.items():
+        for key, row in rows:
             if not isinstance(row, dict):
                 continue
             title = str(row.get("title") or "Notification")

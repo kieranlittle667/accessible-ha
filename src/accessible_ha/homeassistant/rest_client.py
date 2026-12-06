@@ -198,7 +198,15 @@ class HomeAssistantRestClient:
 
     def error_log(self, max_lines: int = 1000) -> str:
         """The tail of home-assistant.log (the same text as Settings > System > Logs)."""
-        text = self._request("GET", "/api/error_log", parse_json=False)
+        try:
+            text = self._request("GET", "/api/error_log", parse_json=False)
+        except HomeAssistantRequestError as error:
+            if "HTTP error 404" in str(error):
+                raise HomeAssistantRequestError(
+                    "This Home Assistant does not provide a log file over the API. "
+                    "The warnings list is still available."
+                ) from error
+            raise
         lines = str(text).splitlines()
         return "\n".join(lines[-max_lines:])
 
@@ -235,7 +243,7 @@ class HomeAssistantRestClient:
         """State changes for one entity over the last few hours, oldest first."""
         start = (datetime.now(timezone.utc) - timedelta(hours=hours)).replace(microsecond=0)
         path = (
-            f"/api/history/period/{quote(start.isoformat(), safe=':-T+')}"
+            f"/api/history/period/{quote(start.isoformat(), safe=':-T')}"
             f"?filter_entity_id={quote(entity_id, safe='.')}&minimal_response&no_attributes"
             "&significant_changes_only"
         )
@@ -250,7 +258,7 @@ class HomeAssistantRestClient:
         end = start + timedelta(days=days)
         path = (
             f"/api/calendars/{quote(entity_id, safe='.')}"
-            f"?start={quote(start.isoformat(), safe=':-T+')}&end={quote(end.isoformat(), safe=':-T+')}"
+            f"?start={quote(start.isoformat(), safe=':-T')}&end={quote(end.isoformat(), safe=':-T')}"
         )
         data = self._request("GET", path)
         if not isinstance(data, list):
