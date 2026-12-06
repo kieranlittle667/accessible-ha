@@ -101,3 +101,10 @@ def get_trace(message_id: int, domain: str, item_id: str, run_id: str) -> dict[s
         "id": message_id, "type": "trace/get",
         "domain": domain, "item_id": item_id, "run_id": run_id,
     }
+
+def get_persistent_notifications(message_id: int) -> dict[str, Any]:
+    return {"id": message_id, "type": "persistent_notification/get"}
+
+
+def list_repairs(message_id: int) -> dict[str, Any]:
+    return {"id": message_id, "type": "repairs/list_issues"}

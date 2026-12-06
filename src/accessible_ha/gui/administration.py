@@ -341,6 +341,8 @@ class LiveAdministrationDialog(wx.Dialog):
         self.toggle_button = wx.Button(self, label="E&nable or disable")
         self.new_button = wx.Button(self, label="&New...")
         self.delete_button = wx.Button(self, label="&Delete...")
+
+        self.dismiss_button = wx.Button(self, label="D&ismiss")
         self.refresh_button = wx.Button(self, label="&Refresh")
         close_button = wx.Button(self, wx.ID_CLOSE, "&Close")
         for button in (
@@ -351,6 +353,8 @@ class LiveAdministrationDialog(wx.Dialog):
             self.toggle_button,
             self.new_button,
             self.delete_button,
+
+            self.dismiss_button,
             self.refresh_button,
             close_button,
         ):
@@ -370,6 +374,8 @@ class LiveAdministrationDialog(wx.Dialog):
         self.toggle_button.Bind(wx.EVT_BUTTON, self.on_toggle)
         self.new_button.Bind(wx.EVT_BUTTON, self.on_new)
         self.delete_button.Bind(wx.EVT_BUTTON, self.on_delete)
+
+        self.dismiss_button.Bind(wx.EVT_BUTTON, self.on_dismiss)
         self.refresh_button.Bind(wx.EVT_BUTTON, self.on_refresh)
         close_button.Bind(wx.EVT_BUTTON, lambda _event: self.EndModal(wx.ID_CLOSE))
         self.Bind(wx.EVT_CLOSE, lambda _event: self.EndModal(wx.ID_CLOSE))
@@ -413,6 +419,8 @@ class LiveAdministrationDialog(wx.Dialog):
         self.delete_button.Enable(bool(item and self.controller.can_edit(item)
                                         and item.section != "Dashboards"))
         self.new_button.Enable(self.selected_section() in {"Automations", "Scripts"})
+
+        self.dismiss_button.Enable(bool(item and self.controller.can_dismiss(item)))
 
     def on_section_change(self, _event: wx.CommandEvent) -> None:
         self.refresh_items()
@@ -482,6 +490,20 @@ class LiveAdministrationDialog(wx.Dialog):
             self.announce(str(error))
         self.list.SetFocus()
 
+    def on_dismiss(self, _event: wx.CommandEvent) -> None:
+        item = self.selected_item()
+        if item is None or not self.controller.can_dismiss(item):
+            return
+        try:
+            message = run_network_task(self, lambda: self.controller.dismiss(item), "Dismissing...")
+            self.refresh_items()
+            self.status.SetLabel(message)
+            self.announce(message)
+        except (HomeAssistantRequestError, ValueError) as error:
+            self.status.SetLabel(str(error))
+            self.announce(str(error))
+        self.list.SetFocus()
+
     def on_run(self, _event: wx.CommandEvent) -> None:
         item = self.selected_item()
         if item is not None and self.controller.can_run(item):
@@ -518,6 +540,7 @@ class LiveAdministrationDialog(wx.Dialog):
         confirmation.Destroy()
         if accepted:
             self._perform(lambda: self.controller.delete(item), "Deleting...")
+
 
     def on_refresh(self, _event: wx.CommandEvent) -> None:
         try:

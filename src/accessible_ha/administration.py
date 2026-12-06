@@ -15,6 +15,9 @@ from accessible_ha.homeassistant.websocket_commands import (
     get_lovelace_configuration,
     get_trace,
     list_traces,
+
+    get_persistent_notifications,
+    list_repairs,
     list_lovelace_dashboards,
     save_lovelace_configuration,
     validate_automation_parts,
@@ -27,6 +30,8 @@ LIVE_ADMIN_SECTIONS = (
     "Dashboards",
     "Automations",
     "Scripts",
+    "Notifications",
+    "Repairs",
     "System information",
     "Logs",
 )
@@ -181,6 +186,10 @@ class LiveAdministrationController:
                 (self._dashboard_item(item) for item in dashboards if isinstance(item, dict)),
                 key=lambda item: item.name.casefold(),
             )
+        if section == "Notifications":
+            return self._notification_items()
+        if section == "Repairs":
+            return self._repair_items()
         if section == "System information":
             return [
                 AdministrationItem(
@@ -217,6 +226,60 @@ class LiveAdministrationController:
 
     def refresh(self) -> None:
         self.controller.refresh()
+
+    def _notification_items(self) -> list[AdministrationItem]:
+        data = self.controller.client.websocket_command(get_persistent_notifications(1))
+        if not isinstance(data, dict):
+            raise HomeAssistantRequestError("Home Assistant returned invalid notifications.")
+        items = []
+        for key, row in data.items():
+            if not isinstance(row, dict):
+                continue
+            title = str(row.get("title") or "Notification")
+            message = str(row.get("message") or "")
+            created = str(row.get("created_at") or "")
+            items.append(AdministrationItem(
+                str(row.get("notification_id") or key), "Notifications", title,
+                created or "no date", dict(row), f"{title}\n{created}\n\n{message}".strip(),
+            ))
+        return sorted(items, key=lambda item: str(item.configuration.get("created_at", "")), reverse=True)
+
+    def can_dismiss(self, item: AdministrationItem) -> bool:
+        return item.section == "Notifications"
+
+    def dismiss(self, item: AdministrationItem) -> str:
+        if not self.can_dismiss(item):
+            raise ValueError(f"{item.name} is not a notification.")
+        self.controller.client.call_developer_action(
+            "persistent_notification", "dismiss", {"notification_id": item.item_id})
+        return f"Notification dismissed. {item.name}."
+
+    def _repair_items(self) -> list[AdministrationItem]:
+        data = self.controller.client.websocket_command(list_repairs(1))
+        issues = data.get("issues") if isinstance(data, dict) else None
+        if not isinstance(issues, list):
+            raise HomeAssistantRequestError("Home Assistant returned an invalid repairs list.")
+        items = []
+        for issue in issues:
+            if not isinstance(issue, dict):
+                continue
+            domain = str(issue.get("domain") or "unknown")
+            key = str(issue.get("translation_key") or issue.get("issue_id") or "issue")
+            severity = str(issue.get("severity") or "unknown")
+            notes = [f"{domain}: {key.replace('_', ' ')}", f"Severity: {severity}"]
+            if issue.get("ignored"):
+                notes.append("Ignored")
+            if issue.get("is_fixable"):
+                notes.append("Can be fixed from Home Assistant's Repairs page")
+            if issue.get("breaks_in_ha_version"):
+                notes.append(f"Stops working in Home Assistant {issue['breaks_in_ha_version']}")
+            if issue.get("learn_more_url"):
+                notes.append(f"More information: {issue['learn_more_url']}")
+            items.append(AdministrationItem(
+                f"{domain}/{issue.get('issue_id', key)}", "Repairs", f"{domain}: {key.replace('_', ' ')}",
+                severity, dict(issue), "\n".join(notes),
+            ))
+        return items
 
     def can_edit(self, item: AdministrationItem) -> bool:
         if item.section == "Dashboards":
