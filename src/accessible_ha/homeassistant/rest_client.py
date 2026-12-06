@@ -94,6 +94,29 @@ class HomeAssistantRestClient:
                 result[row["entity_id"]] = area_names[area_id]
         return result
 
+    def target_registries(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+        """(areas, devices) as (id, name) pairs, for choosing an action's target."""
+        from accessible_ha.homeassistant.websocket_client import HomeAssistantWebSocketClient
+
+        areas, devices = HomeAssistantWebSocketClient(self.connection, self._access_token).commands([
+            {"id": 1, "type": "config/area_registry/list"},
+            {"id": 2, "type": "config/device_registry/list"},
+        ])
+        if not isinstance(areas, list) or not isinstance(devices, list):
+            raise HomeAssistantRequestError("Home Assistant returned invalid registries.")
+        area_pairs = [(row["area_id"], row["name"]) for row in areas
+                      if isinstance(row, dict) and isinstance(row.get("area_id"), str)
+                      and isinstance(row.get("name"), str)]
+        device_pairs = []
+        for row in devices:
+            if not isinstance(row, dict) or not isinstance(row.get("id"), str) or row.get("disabled_by"):
+                continue
+            name = row.get("name_by_user") or row.get("name")
+            if isinstance(name, str) and name:
+                device_pairs.append((row["id"], name))
+        return (sorted(area_pairs, key=lambda pair: pair[1].casefold()),
+                sorted(device_pairs, key=lambda pair: pair[1].casefold()))
+
     def action_descriptions(self) -> dict[str, object]:
         data = self.websocket_command(get_services(1))
         if not isinstance(data, dict):
