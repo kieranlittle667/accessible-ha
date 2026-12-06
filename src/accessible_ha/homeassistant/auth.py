@@ -70,26 +70,14 @@ class HomeAssistantOAuth:
         return code
 
     def exchange_authorization_code(self, code: str) -> dict[str, object]:
-        fields = urlencode(
+        return _post_token_form(
+            self.connection,
             {
                 "grant_type": "authorization_code",
                 "code": code,
                 "client_id": self.configuration.client_id,
-            }
-        ).encode("utf-8")
-        request = Request(
-            f"{self.connection.base_url}/auth/token",
-            data=fields,
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            },
         )
-        with urlopen(request, timeout=30) as response:
-            raw = response.read(1024 * 1024 + 1)
-            if len(raw) > 1024 * 1024:
-                raise OAuthCallbackError("Home Assistant returned an oversized token response.")
-            data = json.loads(raw.decode("utf-8"))
-            if not isinstance(data, dict):
-                raise OAuthCallbackError("Home Assistant returned an invalid token response.")
-            return data
 
 
 REFRESH_TOKEN_NAME = "accessible-ha"
@@ -101,8 +89,17 @@ def _post_token_form(connection: ConnectionSettings, fields: dict[str, str]) -> 
         data=urlencode(fields).encode("utf-8"),
         headers={"Content-Type": "application/x-www-form-urlencoded"},
     )
+    context = getattr(connection, "ssl_context", lambda: None)()
     try:
-        with urlopen(request, timeout=30) as response:
+        if context is None:
+            response_manager = urlopen(request, timeout=30)
+        else:  # private certificate authority configured for this server
+            from urllib.request import HTTPSHandler
+            from accessible_ha.homeassistant.rest_client import _NoAuthenticatedRedirects
+            response_manager = build_opener(
+                _NoAuthenticatedRedirects(), HTTPSHandler(context=context)
+            ).open(request, timeout=30)
+        with response_manager as response:
             raw = response.read(1024 * 1024 + 1)
     except HTTPError as error:
         raise OAuthCallbackError(f"Home Assistant refused the login (HTTP {error.code}).") from error
