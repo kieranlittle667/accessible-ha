@@ -133,6 +133,9 @@ class LiveEntityController:
             "Arm away": ("alarm_control_panel", "alarm_arm_away", None),
             "Arm night": ("alarm_control_panel", "alarm_arm_night", None),
             "Disarm": ("alarm_control_panel", "alarm_disarm", None),
+
+            "Turn shuffle on": ("media_player", "shuffle_set", {"shuffle": True}),
+            "Turn shuffle off": ("media_player", "shuffle_set", {"shuffle": False}),
         }
         if action in {"Arm home", "Arm away", "Arm night", "Disarm"} and value:
             domain, service, _ = mapping[action]
@@ -167,6 +170,10 @@ class LiveEntityController:
             return "climate", "set_fan_mode", {"fan_mode": str(value)}
         if action == "Set volume":
             return "media_player", "volume_set", {"volume_level": float(value) / 100}
+        if action == "Set sound mode":
+            return "media_player", "select_sound_mode", {"sound_mode": str(value)}
+        if action == "Set repeat":
+            return "media_player", "repeat_set", {"repeat": str(value)}
         if action == "Select input":
             return "media_player", "select_source", {"source": str(value)}
         if action == "Set colour temperature":
