@@ -110,7 +110,27 @@ class LiveEntityController:
             "Next track": ("media_player", "media_next_track", None),
             "Mute": ("media_player", "volume_mute", {"is_volume_muted": True}),
             "Unmute": ("media_player", "volume_mute", {"is_volume_muted": False}),
+            "Open latch": ("lock", "open", None),
+            "Start oscillating": ("fan", "oscillate", {"oscillating": True}),
+            "Stop oscillating": ("fan", "oscillate", {"oscillating": False}),
+            "Open valve": ("valve", "open_valve", None),
+            "Close valve": ("valve", "close_valve", None),
+            "Stop valve": ("valve", "stop_valve", None),
+            "Start cleaning": ("vacuum", "start", None),
+            "Pause cleaning": ("vacuum", "pause", None),
+            "Stop cleaning": ("vacuum", "stop", None),
+            "Return to dock": (entity.domain, "return_to_base" if entity.domain == "vacuum" else "dock", None),
+            "Locate": ("vacuum", "locate", None),
+            "Start mowing": ("lawn_mower", "start_mowing", None),
+            "Pause mowing": ("lawn_mower", "pause", None),
+            "Arm home": ("alarm_control_panel", "alarm_arm_home", None),
+            "Arm away": ("alarm_control_panel", "alarm_arm_away", None),
+            "Arm night": ("alarm_control_panel", "alarm_arm_night", None),
+            "Disarm": ("alarm_control_panel", "alarm_disarm", None),
         }
+        if action in {"Arm home", "Arm away", "Arm night", "Disarm"} and value:
+            domain, service, _ = mapping[action]
+            return domain, service, {"code": str(value)}
         if action in mapping:
             return mapping[action]
         if value is None:
@@ -123,6 +143,26 @@ class LiveEntityController:
             return "media_player", "volume_set", {"volume_level": float(value) / 100}
         if action == "Select input":
             return "media_player", "select_source", {"source": str(value)}
+        if action == "Set colour temperature":
+            return "light", "turn_on", {"color_temp_kelvin": round(float(value))}
+        if action == "Set effect":
+            return "light", "turn_on", {"effect": str(value)}
+        if action == "Set fan preset":
+            return "fan", "set_preset_mode", {"preset_mode": str(value)}
+        if action == "Set valve position":
+            return "valve", "set_valve_position", {"position": round(float(value))}
+        if action == "Set cleaning power":
+            return "vacuum", "set_fan_speed", {"fan_speed": str(value)}
+        if action == "Set humidity":
+            return "humidifier", "set_humidity", {"humidity": round(float(value))}
+        if action == "Set humidifier mode":
+            return "humidifier", "set_mode", {"mode": str(value)}
+        if action == "Set water temperature":
+            return "water_heater", "set_temperature", {"temperature": float(value)}
+        if action == "Set operation mode":
+            return "water_heater", "set_operation_mode", {"operation_mode": str(value)}
+        if action == "Set text":
+            return entity.domain, "set_value", {"value": str(value)}
         if action == "Set speed":
             return "fan", "set_percentage", {"percentage": round(float(value))}
         if action == "Set position":

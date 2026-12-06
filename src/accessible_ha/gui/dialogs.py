@@ -140,8 +140,13 @@ class SecondaryControlDialog(AccessibleDialog):
         if control.unit:
             label = f"{label} ({control.unit})"
         sizer.Add(wx.StaticText(self, label=f"&{label}:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
-        if control.kind == "choice":
-            self.value_control: wx.SpinCtrlDouble | wx.Choice = wx.Choice(
+        if control.kind in {"text", "code"}:
+            style = wx.TE_PASSWORD if control.kind == "code" else 0
+            self.value_control: wx.SpinCtrlDouble | wx.Choice | wx.TextCtrl = wx.TextCtrl(
+                self, value=str(control.value), style=style
+            )
+        elif control.kind == "choice":
+            self.value_control = wx.Choice(
                 self, choices=list(control.choices)
             )
             selection = self.value_control.FindString(str(control.value))
