@@ -42,6 +42,13 @@ class Entity:
     area: str = "Unassigned"
     attributes: dict[str, Any] = field(default_factory=dict)
     favorite: bool = False
+    # Set from the entity registry: hidden by the user, or a config/diagnostic entity.
+    hidden: bool = False
+    category: str = ""
+
+    @property
+    def is_background(self) -> bool:
+        return self.hidden or bool(self.category)
 
     @property
     def domain(self) -> str:

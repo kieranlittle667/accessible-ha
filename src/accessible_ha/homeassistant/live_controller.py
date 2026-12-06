@@ -30,8 +30,14 @@ class LiveEntityController:
                 # Registry access can be restricted; states remain usable.
                 self.area_error = str(error)
             self._areas_checked_at = time.monotonic()
+        hidden = getattr(self.client, "hidden_entity_ids", set())
+        categories = getattr(self.client, "entity_categories", {})
+        hidden = hidden if isinstance(hidden, (set, frozenset)) else set()
+        categories = categories if isinstance(categories, dict) else {}
         for entity in entities:
             entity.area = self._areas.get(entity.entity_id, "Unassigned")
+            entity.hidden = entity.entity_id in hidden
+            entity.category = str(categories.get(entity.entity_id, ""))
         self.entities = EntityCollection(entities)
         return self.entities
 
