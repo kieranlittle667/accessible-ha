@@ -119,6 +119,26 @@ class LiveEntityController:
             return "light", "turn_on", {"brightness_pct": round(float(value))}
         if action == "Set temperature":
             return "climate", "set_temperature", {"temperature": float(value)}
+        if action in {"Set low temperature", "Set high temperature"}:
+            low = entity.attributes.get("target_temp_low")
+            high = entity.attributes.get("target_temp_high")
+            if action == "Set low temperature":
+                low = float(value)
+            else:
+                high = float(value)
+            if not isinstance(low, (int, float)) or not isinstance(high, (int, float)):
+                raise ValueError(f"{entity.name} does not report a temperature range.")
+            if low > high:
+                raise ValueError("The lowest temperature cannot be above the highest.")
+            return "climate", "set_temperature", {
+                "target_temp_low": float(low), "target_temp_high": float(high),
+            }
+        if action == "Set HVAC mode":
+            return "climate", "set_hvac_mode", {"hvac_mode": str(value)}
+        if action == "Set preset":
+            return "climate", "set_preset_mode", {"preset_mode": str(value)}
+        if action == "Set fan mode":
+            return "climate", "set_fan_mode", {"fan_mode": str(value)}
         if action == "Set volume":
             return "media_player", "volume_set", {"volume_level": float(value) / 100}
         if action == "Select input":
