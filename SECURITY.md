@@ -11,11 +11,9 @@ already have been fixed.
 Please do not open a public issue for a suspected vulnerability or include
 Home Assistant tokens, server addresses, logs, or household data in a report.
 
-Once the repo is public, use GitHub's **Report a vulnerability** link on its
-**Security** tab. GitHub private vulnerability reporting is the chosen reporting
-route and must be enabled and checked as part of making the repo public. The
-repo is still private as of 30 September 2026, so this route isn't available
-to the public yet. Please don't put a vulnerability in a public issue.
+Use GitHub's **Report a vulnerability** link on the repository's **Security**
+tab. Private vulnerability reporting has been enabled since the repo became
+public on 6 December 2026. Please don't put a vulnerability in a public issue.
 
 Include the affected version and platform, reproduction steps, impact, and any
 suggested remediation. Remove secrets and personal data from screenshots and
