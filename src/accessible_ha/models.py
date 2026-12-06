@@ -8,6 +8,8 @@ import json
 from typing import Any, Iterable
 
 
+CLIMATE_FEATURE_TURN_OFF = 128
+CLIMATE_FEATURE_TURN_ON = 256
 MEDIA_FEATURE_PAUSE = 1
 MEDIA_FEATURE_SEEK = 2
 MEDIA_FEATURE_VOLUME_SET = 4
@@ -81,19 +83,8 @@ class Entity:
                     unit="percent",
                 )
             )
-        if self.domain == "climate" and isinstance(self.attributes.get("temperature"), (int, float)):
-            controls.append(
-                AdjustableControl(
-                    "Set temperature",
-                    "Target temperature",
-                    "number",
-                    float(self.attributes["temperature"]),
-                    float(self.attributes.get("min_temp", 7)),
-                    float(self.attributes.get("max_temp", 35)),
-                    float(self.attributes.get("target_temp_step", 0.5)),
-                    str(self.attributes.get("temperature_unit") or "degrees"),
-                )
-            )
+        if self.domain == "climate":
+            controls.extend(self._climate_controls())
         if self.domain == "media_player":
             volume = self.attributes.get("volume_level")
             if isinstance(volume, (int, float)) and self.supports_media_feature(MEDIA_FEATURE_VOLUME_SET):
@@ -162,6 +153,40 @@ class Entity:
                 )
         return controls
 
+    def _climate_controls(self) -> list[AdjustableControl]:
+        attributes = self.attributes
+        unit = str(attributes.get("temperature_unit") or "degrees")
+        minimum = float(attributes.get("min_temp", 7))
+        maximum = float(attributes.get("max_temp", 35))
+        step = float(attributes.get("target_temp_step", 0.5))
+        controls: list[AdjustableControl] = []
+        if isinstance(attributes.get("temperature"), (int, float)):
+            controls.append(AdjustableControl(
+                "Set temperature", "Target temperature", "number",
+                float(attributes["temperature"]), minimum, maximum, step, unit,
+            ))
+        for action, label, key in (
+            ("Set low temperature", "Lowest temperature to hold", "target_temp_low"),
+            ("Set high temperature", "Highest temperature to hold", "target_temp_high"),
+        ):
+            if isinstance(attributes.get(key), (int, float)):
+                controls.append(AdjustableControl(
+                    action, label, "number", float(attributes[key]), minimum, maximum, step, unit,
+                ))
+        for action, label, options_key, current_key in (
+            ("Set HVAC mode", "Heating and cooling mode", "hvac_modes", None),
+            ("Set preset", "Preset", "preset_modes", "preset_mode"),
+            ("Set fan mode", "Fan mode", "fan_modes", "fan_mode"),
+        ):
+            options = attributes.get(options_key)
+            if isinstance(options, (list, tuple)) and options:
+                current = self.state if current_key is None else attributes.get(current_key)
+                controls.append(AdjustableControl(
+                    action, label, "choice", str(current or options[0]),
+                    choices=tuple(str(option) for option in options),
+                ))
+        return controls
+
     def supports_media_feature(self, flag: int) -> bool:
         return self.domain == "media_player" and self.supports_feature(flag)
 
@@ -182,6 +207,16 @@ class Entity:
             self.set_brightness_percentage(round(float(value)))
         elif action == "Set temperature":
             self.attributes["temperature"] = float(value)
+        elif action == "Set low temperature":
+            self.attributes["target_temp_low"] = float(value)
+        elif action == "Set high temperature":
+            self.attributes["target_temp_high"] = float(value)
+        elif action == "Set HVAC mode":
+            self.state = str(value)
+        elif action == "Set preset":
+            self.attributes["preset_mode"] = str(value)
+        elif action == "Set fan mode":
+            self.attributes["fan_mode"] = str(value)
         elif action == "Set volume":
             self.attributes["volume_level"] = max(0, min(100, float(value))) / 100
         elif action == "Select input":
@@ -208,14 +243,7 @@ class Entity:
             if percentage is not None:
                 return f"on, brightness {percentage} percent"
         if self.domain == "climate":
-            target = self.attributes.get("temperature")
-            unit = self.attributes.get("temperature_unit") or "degrees"
-            current = self.attributes.get("current_temperature")
-            if isinstance(target, (int, float)):
-                summary = f"{state}, target {_format_number(float(target))} {unit}"
-                if isinstance(current, (int, float)):
-                    summary += f", current {_format_number(float(current))} {unit}"
-                return summary
+            return self._climate_summary(state)
         if self.domain == "media_player":
             details: list[str] = []
             title = self.attributes.get("media_title")
@@ -267,6 +295,29 @@ class Entity:
                 return f"update available, installed {installed}, latest {latest}"
             return "update available"
         return state
+
+    def _climate_summary(self, state: str) -> str:
+        target = self.attributes.get("temperature")
+        low = self.attributes.get("target_temp_low")
+        high = self.attributes.get("target_temp_high")
+        unit = self.attributes.get("temperature_unit") or "degrees"
+        current = self.attributes.get("current_temperature")
+        action = self.attributes.get("hvac_action")
+        prefix = state
+        if isinstance(action, str) and action and action not in {"off", state}:
+            prefix = f"{state}, {action}"
+        if isinstance(target, (int, float)):
+            summary = f"{prefix}, target {_format_number(float(target))} {unit}"
+        elif isinstance(low, (int, float)) and isinstance(high, (int, float)):
+            summary = (
+                f"{prefix}, target {_format_number(float(low))} to "
+                f"{_format_number(float(high))} {unit}"
+            )
+        else:
+            summary = prefix
+        if isinstance(current, (int, float)):
+            summary += f", current {_format_number(float(current))} {unit}"
+        return summary
 
     def spoken_label(self) -> str:
         return f"{self.name}, {self.state_summary()}"
@@ -342,6 +393,16 @@ class Entity:
                 favorite_action,
                 "View details",
             ]
+        if self.domain == "climate":
+            power = []
+            if self.state == "off" and self.supports_feature(CLIMATE_FEATURE_TURN_ON):
+                power.append("Turn on")
+            elif self.state != "off" and self.supports_feature(CLIMATE_FEATURE_TURN_OFF):
+                power.append("Turn off")
+            # Controls come first so Enter opens the temperature dialog rather
+            # than switching a heating system off.
+            return [*(c.action for c in self.adjustable_controls()), *power,
+                    favorite_action, "View details"]
         if self.domain == "lock":
             return ["Unlock" if self.state == "locked" else "Lock", favorite_action, "View details"]
         if self.domain in {"scene", "script"}:

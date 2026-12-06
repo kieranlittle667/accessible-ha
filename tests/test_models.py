@@ -258,5 +258,46 @@ class EntityTests(unittest.TestCase):
                 self.assertEqual(domain_view_label(domain), label)
 
 
+class ClimateTests(unittest.TestCase):
+    def _range_thermostat(self, **extra) -> Entity:
+        attributes = {
+            "target_temp_low": 18, "target_temp_high": 22, "current_temperature": 19.5,
+            "temperature_unit": "°C", "hvac_modes": ["off", "heat", "cool", "heat_cool"],
+            "preset_modes": ["home", "away"], "preset_mode": "home",
+            "fan_modes": ["auto", "low"], "fan_mode": "auto", "hvac_action": "heating",
+            "supported_features": 2 | 8 | 16 | 128 | 256,
+        }
+        attributes.update(extra)
+        return Entity("climate.hall", "Hall", "heat_cool", attributes=attributes)
+
+    def test_range_thermostat_gets_range_mode_preset_and_fan_controls(self) -> None:
+        actions = [c.action for c in self._range_thermostat().adjustable_controls()]
+        self.assertEqual(actions, [
+            "Set low temperature", "Set high temperature", "Set HVAC mode", "Set preset", "Set fan mode",
+        ])
+
+    def test_climate_summary_reports_action_range_and_current(self) -> None:
+        self.assertEqual(
+            self._range_thermostat().state_summary(),
+            "heat cool, heating, target 18 to 22 °C, current 19.5 °C",
+        )
+
+    def test_enter_opens_a_control_and_power_is_still_available(self) -> None:
+        entity = self._range_thermostat()
+        self.assertEqual(entity.primary_action(), "Set low temperature")
+        self.assertIn("Turn off", entity.available_actions())
+        off = Entity("climate.hall", "Hall", "off", attributes={"supported_features": 128 | 256})
+        self.assertIn("Turn on", off.available_actions())
+        self.assertNotIn("Turn off", off.available_actions())
+
+    def test_power_actions_respect_supported_features(self) -> None:
+        entity = Entity("climate.hall", "Hall", "heat", attributes={"supported_features": 1})
+        self.assertNotIn("Turn off", entity.available_actions())
+
+    def test_hvac_mode_control_starts_at_current_mode(self) -> None:
+        control = self._range_thermostat().control_for_action("Set HVAC mode")
+        self.assertEqual((control.kind, control.value), ("choice", "heat_cool"))
+
+
 if __name__ == "__main__":
     unittest.main()
