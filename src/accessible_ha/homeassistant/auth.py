@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import secrets
+import threading
+import time
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, build_opener
 
@@ -85,3 +90,125 @@ class HomeAssistantOAuth:
             if not isinstance(data, dict):
                 raise OAuthCallbackError("Home Assistant returned an invalid token response.")
             return data
+
+
+REFRESH_TOKEN_NAME = "accessible-ha"
+
+
+def _post_token_form(connection: ConnectionSettings, fields: dict[str, str]) -> dict[str, object]:
+    request = Request(
+        f"{connection.base_url}/auth/token",
+        data=urlencode(fields).encode("utf-8"),
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    try:
+        with urlopen(request, timeout=30) as response:
+            raw = response.read(1024 * 1024 + 1)
+    except HTTPError as error:
+        raise OAuthCallbackError(f"Home Assistant refused the login (HTTP {error.code}).") from error
+    except (URLError, OSError) as error:
+        raise OAuthCallbackError(f"Could not reach Home Assistant to finish login: {error}") from error
+    if len(raw) > 1024 * 1024:
+        raise OAuthCallbackError("Home Assistant returned an oversized token response.")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise OAuthCallbackError("Home Assistant returned an invalid token response.") from error
+    if not isinstance(data, dict):
+        raise OAuthCallbackError("Home Assistant returned an invalid token response.")
+    return data
+
+
+def refresh_access_token(connection: ConnectionSettings, client_id: str, refresh_token: str) -> str:
+    """Trade a long-lived refresh token for a fresh short-lived access token."""
+    data = _post_token_form(
+        connection,
+        {"grant_type": "refresh_token", "refresh_token": refresh_token, "client_id": client_id},
+    )
+    token = data.get("access_token")
+    if not isinstance(token, str) or not token:
+        raise OAuthCallbackError("Home Assistant did not return an access token.")
+    return token
+
+
+def encode_stored_login(client_id: str, refresh_token: str) -> str:
+    return json.dumps({"client_id": client_id, "refresh_token": refresh_token})
+
+
+def decode_stored_login(value: str | None) -> tuple[str, str] | None:
+    if not value:
+        return None
+    try:
+        data = json.loads(value)
+        client_id, token = data["client_id"], data["refresh_token"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    if isinstance(client_id, str) and isinstance(token, str) and client_id and token:
+        return client_id, token
+    return None
+
+
+_DONE_PAGE = (
+    b"<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Signed in</title></head>"
+    b"<body><h1>Accessible Home Assistant</h1><p>Sign-in finished. You can close this tab "
+    b"and return to the app.</p></body></html>"
+)
+
+
+class LoopbackLogin:
+    """Receives the browser redirect on 127.0.0.1 so no URL has to be pasted.
+
+    The redirect address and client id share the same loopback origin, which
+    Home Assistant accepts without fetching anything. Only the first request to
+    /callback that carries a code or error is kept; the OAuth state is checked
+    afterwards by HomeAssistantOAuth, so a stray request cannot sign anyone in.
+    """
+
+    def __init__(self) -> None:
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802 - http.server API
+                parsed = urlparse(self.path)
+                values = parse_qs(parsed.query)
+                if parsed.path != "/callback" or not ({"code", "error"} & set(values)):
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(_DONE_PAGE)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.end_headers()
+                self.wfile.write(_DONE_PAGE)
+                owner._finish(self.path)
+
+            def log_message(self, *_args) -> None:
+                return None
+
+        self._server = HTTPServer(("127.0.0.1", 0), Handler)
+        self._server.timeout = 0.5
+        self.port = self._server.server_address[1]
+        self._callback: str | None = None
+        self._done = threading.Event()
+
+    @property
+    def configuration(self) -> OAuthConfiguration:
+        origin = f"http://127.0.0.1:{self.port}"
+        return OAuthConfiguration(client_id=f"{origin}/", redirect_uri=f"{origin}/callback")
+
+    def _finish(self, path: str) -> None:
+        if self._callback is None:
+            self._callback = f"http://127.0.0.1:{self.port}{path}"
+            self._done.set()
+
+    def wait(self, timeout: float, cancelled: Callable[[], bool] = lambda: False) -> str | None:
+        """Serve until the browser comes back; returns the callback URL or None."""
+        deadline = time.monotonic() + timeout
+        try:
+            while not self._done.is_set() and time.monotonic() < deadline and not cancelled():
+                self._server.handle_request()
+        finally:
+            self._server.server_close()
+        return self._callback

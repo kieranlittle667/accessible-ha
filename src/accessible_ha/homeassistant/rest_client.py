@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import json
 import time
-
-
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
 from urllib.parse import quote
@@ -57,13 +56,24 @@ def _read_with_deadline(response, limit: int, seconds: float) -> bytes:
             raise HomeAssistantRequestError("Home Assistant took too long to send its response.")
 
 
+class _TokenRejected(Exception):
+    """Internal signal: HTTP 401, which a refreshable sign-in can recover from."""
+
+
 class HomeAssistantRestClient:
-    def __init__(self, connection: ConnectionSettings, access_token: str) -> None:
+    def __init__(
+        self,
+        connection: ConnectionSettings,
+        access_token: str,
+        token_refresher: Callable[[], str] | None = None,
+    ) -> None:
         self.connection = connection
         self._access_token = access_token
         # Filled by entity_areas() from the same registry read.
         self.hidden_entity_ids: set[str] = set()
         self.entity_categories: dict[str, str] = {}
+        # Browser sign-in tokens expire after 30 minutes; this fetches a new one.
+        self._token_refresher = token_refresher
 
     def states(self) -> list[Entity]:
         data = self._request("GET", "/api/states")
@@ -333,6 +343,33 @@ class HomeAssistantRestClient:
         self, method: str, path: str, payload: dict[str, object] | None = None,
         *, parse_json: bool = True,
     ) -> object:
+        try:
+            return self._send(method, path, payload, parse_json=parse_json)
+        except _TokenRejected:
+            if self._token_refresher is None:
+                raise self._rejected_error() from None
+            try:
+                self._access_token = self._token_refresher()
+            except Exception as error:
+                raise HomeAssistantRequestError(
+                    "Your Home Assistant sign-in expired and could not be renewed. "
+                    "Please sign in again."
+                ) from error
+            try:
+                return self._send(method, path, payload, parse_json=parse_json)
+            except _TokenRejected:
+                raise self._rejected_error() from None
+
+    @staticmethod
+    def _rejected_error() -> HomeAssistantRequestError:
+        return HomeAssistantRequestError(
+            "Home Assistant rejected the token. Please check it and try again."
+        )
+
+    def _send(
+        self, method: str, path: str, payload: dict[str, object] | None = None,
+        *, parse_json: bool = True,
+    ) -> object:
         body = json.dumps(payload).encode("utf-8") if payload is not None else None
         request = Request(
             f"{self.connection.base_url}{path}",
@@ -351,9 +388,7 @@ class HomeAssistantRestClient:
                 return json.loads(raw.decode("utf-8"))
         except HTTPError as error:
             if error.code == 401:
-                raise HomeAssistantRequestError(
-                    "Home Assistant rejected the token. Please check it and try again."
-                ) from error
+                raise _TokenRejected() from error
             reason = self._error_reason(error)
             raise HomeAssistantRequestError(
                 f"Home Assistant returned HTTP error {error.code}"

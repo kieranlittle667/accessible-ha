@@ -151,9 +151,10 @@ class ConnectionDialog(AccessibleDialog):
         intro = wx.StaticText(
             self,
             label=(
-                "Enter the address of your Home Assistant instance. "
-                "Paste a long-lived access token from your Home Assistant profile "
-                "(Security tab, at the bottom). After a successful connection it is saved securely in "
+                "Enter the address of your Home Assistant instance, then choose Sign in "
+                "with browser (recommended), or paste a long-lived access token from your "
+                "Home Assistant profile (Security tab, at the bottom). Either way the "
+                "credential is saved securely in "
                 f"{credential_store_label()}."
             ),
         )
@@ -203,12 +204,24 @@ class ConnectionDialog(AccessibleDialog):
             ),
             0, wx.LEFT | wx.RIGHT | wx.BOTTOM | wx.EXPAND, 10,
         )
+        self.browser_button = wx.Button(self, label="Sign in with &browser")
+        sizer.Add(self.browser_button, 0, wx.LEFT | wx.RIGHT, 10)
 
         self.status = wx.StaticText(self, label="")
         sizer.Add(self.status, 0, wx.ALL | wx.EXPAND, 10)
 
+        self.use_browser = False
         self.finish_layout(sizer, self.address)
-        self.Bind(wx.EVT_BUTTON, self._validate, id=wx.ID_OK)
+        self.Bind(wx.EVT_BUTTON, self._on_ok, id=wx.ID_OK)
+        self.browser_button.Bind(wx.EVT_BUTTON, self._on_browser)
+
+    def _on_ok(self, event: wx.CommandEvent) -> None:
+        self.use_browser = False
+        self._validate(event)
+
+    def _on_browser(self, event: wx.CommandEvent) -> None:
+        self.use_browser = True
+        self._validate(event)
 
     def _validate(self, _event: wx.CommandEvent) -> None:
         try:
