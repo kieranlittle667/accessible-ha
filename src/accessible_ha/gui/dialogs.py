@@ -211,7 +211,10 @@ class EntityDetailsDialog(wx.Dialog):
 
 
 class ConnectionDialog(AccessibleDialog):
-    def __init__(self, parent: wx.Window, initial_address: str = "https://homeassistant.local:8123") -> None:
+    def __init__(
+        self, parent: wx.Window, initial_address: str = "https://homeassistant.local:8123",
+        initial_ca_file: str = "",
+    ) -> None:
         super().__init__(parent, title="Connect to Home Assistant", size=(600, 450))
         self._accepted_settings: ConnectionSettings | None = None
         sizer = wx.BoxSizer(wx.VERTICAL)
@@ -254,6 +257,24 @@ class ConnectionDialog(AccessibleDialog):
             10,
         )
 
+        sizer.Add(
+            wx.StaticText(self, label="Private &certificate file (optional, .pem or .crt):"),
+            0, wx.LEFT | wx.RIGHT | wx.TOP, 10,
+        )
+        self.ca_file = wx.TextCtrl(self, value=initial_ca_file)
+        self.ca_file.SetName("Private certificate file")
+        sizer.Add(self.ca_file, 0, wx.ALL | wx.EXPAND, 10)
+        sizer.Add(
+            wx.StaticText(
+                self,
+                label=(
+                    "Only for an HTTPS server whose certificate was issued by your own "
+                    "certificate authority. Certificates are still fully verified."
+                ),
+            ),
+            0, wx.LEFT | wx.RIGHT | wx.BOTTOM | wx.EXPAND, 10,
+        )
+
         self.status = wx.StaticText(self, label="")
         sizer.Add(self.status, 0, wx.ALL | wx.EXPAND, 10)
 
@@ -262,13 +283,16 @@ class ConnectionDialog(AccessibleDialog):
 
     def _validate(self, _event: wx.CommandEvent) -> None:
         try:
-            self._accepted_settings = ConnectionSettings.create(self.address.GetValue().strip())
+            self._accepted_settings = ConnectionSettings.create(
+                self.address.GetValue().strip(), ca_file=self.ca_file.GetValue()
+            )
         except ConnectionValidationError as error:
             if self.address.GetValue().strip().lower().startswith("http://"):
                 try:
                     local_http = ConnectionSettings.create(
                         self.address.GetValue().strip(),
                         allow_insecure_local=True,
+                        ca_file=self.ca_file.GetValue(),
                     )
                 except ConnectionValidationError:
                     self.status.SetLabel(str(error))
@@ -296,7 +320,9 @@ class ConnectionDialog(AccessibleDialog):
         self.EndModal(wx.ID_OK)
 
     def settings(self) -> ConnectionSettings:
-        return self._accepted_settings or ConnectionSettings.create(self.address.GetValue().strip())
+        return self._accepted_settings or ConnectionSettings.create(
+            self.address.GetValue().strip(), ca_file=self.ca_file.GetValue()
+        )
 
     def access_token(self) -> str:
         return self.token.GetValue().strip()

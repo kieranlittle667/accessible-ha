@@ -57,8 +57,10 @@ class HomeAssistantWebSocketClient:
             previous_id = message_id
         socket = None
         try:
+            options = {"ca_certs": self.connection.ca_file} if self.connection.ca_file else {}
             socket = websocket.create_connection(
                 self.connection.websocket_url, timeout=30, redirect_limit=0, class_=_BoundedWebSocket,
+                **({"sslopt": options} if options else {}),
             )
             deadline = time.monotonic() + 30
             initial = self._receive(socket, deadline)
