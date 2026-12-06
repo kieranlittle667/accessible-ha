@@ -287,10 +287,12 @@ class LiveAdministrationDialog(wx.Dialog):
         sizer.Add(self.details, 1, wx.ALL | wx.EXPAND, 10)
         actions = wx.BoxSizer(wx.HORIZONTAL)
         self.edit_button = wx.Button(self, label="&Edit...")
+        self.dismiss_button = wx.Button(self, label="D&ismiss")
         self.refresh_button = wx.Button(self, label="&Refresh")
         close_button = wx.Button(self, wx.ID_CLOSE, "&Close")
         for button in (
             self.edit_button,
+            self.dismiss_button,
             self.refresh_button,
             close_button,
         ):
@@ -304,6 +306,7 @@ class LiveAdministrationDialog(wx.Dialog):
         self.section.Bind(wx.EVT_LISTBOX, self.on_section_change)
         self.list.Bind(wx.EVT_LISTBOX, self.on_item_change)
         self.edit_button.Bind(wx.EVT_BUTTON, self.on_edit)
+        self.dismiss_button.Bind(wx.EVT_BUTTON, self.on_dismiss)
         self.refresh_button.Bind(wx.EVT_BUTTON, self.on_refresh)
         close_button.Bind(wx.EVT_BUTTON, lambda _event: self.EndModal(wx.ID_CLOSE))
         self.Bind(wx.EVT_CLOSE, lambda _event: self.EndModal(wx.ID_CLOSE))
@@ -340,6 +343,7 @@ class LiveAdministrationDialog(wx.Dialog):
         item = self.selected_item()
         self.details.SetValue(item.configuration_text() if item else "No items in this category.")
         self.edit_button.Enable(bool(item and self.controller.can_edit(item)))
+        self.dismiss_button.Enable(bool(item and self.controller.can_dismiss(item)))
 
     def on_section_change(self, _event: wx.CommandEvent) -> None:
         self.refresh_items()
@@ -377,6 +381,20 @@ class LiveAdministrationDialog(wx.Dialog):
                     self.status.SetLabel(message)
                     self.announce(message)
             dialog.Destroy()
+        except (HomeAssistantRequestError, ValueError) as error:
+            self.status.SetLabel(str(error))
+            self.announce(str(error))
+        self.list.SetFocus()
+
+    def on_dismiss(self, _event: wx.CommandEvent) -> None:
+        item = self.selected_item()
+        if item is None or not self.controller.can_dismiss(item):
+            return
+        try:
+            message = run_network_task(self, lambda: self.controller.dismiss(item), "Dismissing...")
+            self.refresh_items()
+            self.status.SetLabel(message)
+            self.announce(message)
         except (HomeAssistantRequestError, ValueError) as error:
             self.status.SetLabel(str(error))
             self.announce(str(error))

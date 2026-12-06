@@ -89,3 +89,11 @@ def call_service(
     if service_data:
         command["service_data"] = service_data
     return command
+
+
+def get_persistent_notifications(message_id: int) -> dict[str, Any]:
+    return {"id": message_id, "type": "persistent_notification/get"}
+
+
+def list_repairs(message_id: int) -> dict[str, Any]:
+    return {"id": message_id, "type": "repairs/list_issues"}
