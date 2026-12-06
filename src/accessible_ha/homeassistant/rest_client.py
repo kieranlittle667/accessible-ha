@@ -241,6 +241,25 @@ class HomeAssistantRestClient:
                 "Home Assistant returned a response that was not valid JSON."
             ) from error
 
+def entity_from_state(item: object) -> Entity | None:
+    """Build an Entity from one HA state object, or None if it is malformed."""
+    if not (
+        isinstance(item, dict)
+        and isinstance(item.get("entity_id"), str)
+        and "." in item["entity_id"]
+        and isinstance(item.get("state"), str)
+        and isinstance(item.get("attributes", {}), dict)
+    ):
+        return None
+    attributes = item.get("attributes", {})
+    return Entity(
+        entity_id=item["entity_id"],
+        name=str(attributes.get("friendly_name") or item["entity_id"]),
+        state=item["state"],
+        attributes=attributes,
+    )
+
+
 def _logbook_message(item: dict[str, object]) -> str:
     message = str(item.get("message") or "").strip()
     state = str(item.get("state") or "").strip()

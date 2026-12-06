@@ -16,6 +16,7 @@ from accessible_ha.demo import BlankEntityController, DemoEntityController
 from accessible_ha.gui.settings import HotkeyValidationError, parse_global_hotkey
 from accessible_ha.homeassistant.connection import ConnectionSettings, ConnectionValidationError
 from accessible_ha.homeassistant.live_controller import LiveEntityController
+from accessible_ha.homeassistant.live_socket import LiveStateSubscription
 from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError, HomeAssistantRestClient
 from accessible_ha.models import ActivityEntry, Entity, EntityCollection, domain_view_label, sort_activity
 from accessible_ha.security.credential_store import CredentialStore, CredentialStoreUnavailable
@@ -46,6 +47,9 @@ SAVED_INSTANCE_URL_KEY = "saved_instance_url"
 SAVED_ALLOW_INSECURE_LOCAL_KEY = "saved_allow_insecure_local"
 GLOBAL_HOTKEY_KEY = "global_hotkey"
 AUTO_REFRESH_INTERVAL_MS = 10_000
+# While pushed updates are flowing, polling is only a safety net for the selected view.
+LIVE_SAFETY_REFRESH_INTERVAL_MS = 60_000
+LIVE_UPDATE_DEBOUNCE_MS = 300
 UPDATE_CHECK_FREQUENCY_KEY = "update_check_frequency"
 LAST_UPDATE_CHECK_KEY = "last_update_check_utc"
 UPDATE_CHECK_INTERVALS = {
@@ -89,6 +93,10 @@ class MainFrame(wx.Frame):
         )
         self.action_in_progress = False
         self.connection_in_progress = False
+        self.live_subscription: LiveStateSubscription | None = None
+        self.live_connected = False
+        self._live_flush_pending = False
+        self._live_structure_changed = False
         self.favourite_entity_ids = self._load_favourite_entities()
         self._apply_favourites()
         self.domain_views: dict[str, str] = {}
@@ -897,14 +905,84 @@ class MainFrame(wx.Frame):
             and isinstance(self.controller, LiveEntityController)
             and not self.IsIconized()
         ):
-            self.auto_refresh_timer.Start(AUTO_REFRESH_INTERVAL_MS)
+            self.auto_refresh_timer.Start(self._refresh_interval_ms())
         else:
             self.auto_refresh_timer.Stop()
+
+    def _refresh_interval_ms(self) -> int:
+        # Logbook entries are not pushed, so that view keeps its fast poll.
+        if self.live_connected and self.current_view() != "Logbook":
+            return LIVE_SAFETY_REFRESH_INTERVAL_MS
+        return AUTO_REFRESH_INTERVAL_MS
+
+    def _start_live_updates(self) -> None:
+        self._stop_live_updates()
+        controller = self.controller
+        if not isinstance(controller, LiveEntityController) or self.closing or self.IsIconized():
+            return
+        client = controller.client
+        connection = getattr(client, "connection", None)
+        if not isinstance(connection, ConnectionSettings):
+            return
+        subscription = LiveStateSubscription(
+            connection,
+            lambda: getattr(client, "_access_token", ""),
+            lambda entity_id, state: wx.CallAfter(self._on_live_event, controller, entity_id, state),
+            lambda connected, message: wx.CallAfter(self._on_live_status, controller, connected, message),
+        )
+        self.live_subscription = subscription
+        subscription.start()
+
+    def _stop_live_updates(self) -> None:
+        subscription, self.live_subscription = self.live_subscription, None
+        if subscription is not None:
+            subscription.stop()
+        self.live_connected = False
+
+    def _on_live_status(self, controller, connected: bool, message: str) -> None:
+        if self.closing or controller is not self.controller:
+            return
+        changed = connected != self.live_connected
+        self.live_connected = connected
+        if not changed:
+            return
+        self._update_auto_refresh()
+        if connected:
+            # Anything that changed while the socket was down was missed.
+            self._request_auto_refresh(queue_if_busy=True)
+        else:
+            self.status_bar.SetStatusText(message)
+
+    def _on_live_event(self, controller, entity_id: str, new_state) -> None:
+        if self.closing or controller is not self.controller:
+            return
+        if controller.apply_state_change(entity_id, new_state):
+            self._live_structure_changed = True
+        self.entity_collection = controller.cached_entities()
+        entity = self.entity_collection.get(entity_id)
+        if entity is not None:
+            entity.favorite = entity_id in self.favourite_entity_ids
+        if not self._live_flush_pending:
+            self._live_flush_pending = True
+            wx.CallLater(LIVE_UPDATE_DEBOUNCE_MS, self._flush_live_changes)
+
+    def _flush_live_changes(self) -> None:
+        self._live_flush_pending = False
+        if self.closing:
+            return
+        if self._live_structure_changed:
+            self._live_structure_changed = False
+            if set(self._available_views()) != set(self.view_order):
+                self.rebuild_view_list(self.current_view())
+        if self.current_view() != "Logbook":
+            self.refresh_views()
 
     def on_iconize(self, event: wx.IconizeEvent) -> None:
         if event.IsIconized():
             self.auto_refresh_timer.Stop()
+            self._stop_live_updates()
         else:
+            self._start_live_updates()
             self._update_auto_refresh()
             self._request_auto_refresh(queue_if_busy=True)
         event.Skip()
@@ -1073,6 +1151,7 @@ class MainFrame(wx.Frame):
         self.rebuild_view_list(self.current_view())
         self.refresh_views()
         self._update_auto_refresh()
+        self._start_live_updates()
         message = f"Connected to Home Assistant. Loaded {len(collection.all())} entities."
         self._set_connection_status(message, announce)
 
@@ -1323,6 +1402,7 @@ class MainFrame(wx.Frame):
         self.closing = True
         self.auto_refresh_timer.Stop()
         self.update_check_timer.Stop()
+        self._stop_live_updates()
         if self.global_hotkey_registered:
             self.UnregisterHotKey(self.global_hotkey_id)
             self.global_hotkey_registered = False
