@@ -10,11 +10,7 @@ The app communicates with:
 - GitHub's public release API and release-download service, when checking for
   or downloading app updates.
 
-Manually entered Home Assistant API tokens are stored in the operating system
-credential vault through the native Windows Credential Manager or macOS Keychain
-backend of Python Keyring. Browser OAuth login is not connected
-to the user interface; the credential layer has refresh-token support for future
-use. App preferences
+Manually entered Home Assistant API tokens and browser OAuth refresh tokens are stored in the operating system credential vault through Windows Credential Manager or macOS Keychain. Browser sign-in uses Home Assistant's login page and a short-lived local callback; the app does not store your Home Assistant password. App preferences
 are stored using the operating system's standard application-settings
 mechanism. Diagnostic and updater logs can be stored locally in the app's
 `Logs` folder. macOS updater logs use
