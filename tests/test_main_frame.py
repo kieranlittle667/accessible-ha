@@ -67,6 +67,16 @@ class MainFrameTests(unittest.TestCase):
         self.assertEqual(restored.views.GetString(1), "Logbook")
         restored.Destroy()
 
+    def test_shift_f1_checks_for_updates(self) -> None:
+        with patch.object(MainFrame, "on_check_for_updates") as check:
+            frame = MainFrame(DemoEntityController(), self.config)
+            self.addCleanup(self._destroy_frame, frame)
+            self.assertIn("Shift+F1", frame.check_updates_menu_item.GetItemLabel())
+            frame.ProcessEvent(
+                wx.CommandEvent(wx.wxEVT_MENU, frame.check_updates_menu_item.GetId())
+            )
+            check.assert_called_once()
+
     def test_rebuilding_views_reuses_native_menu_ids(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
         self.addCleanup(self._destroy_frame, frame)

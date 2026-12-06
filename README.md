@@ -112,6 +112,7 @@ warnings. App update signatures are separate from those checks.
 | Settings | Ctrl+, | Cmd+, |
 | Administration Centre | Ctrl+Shift+A | Cmd+Shift+A |
 | Developer Tools | Ctrl+Shift+D | Cmd+Shift+D |
+| Check for updates | Shift+F1 | Shift+F1 |
 | Go to view 1–9 | Ctrl+1 through Ctrl+9 | Cmd+1 through Cmd+9 |
 | Move a view | Alt+Up / Alt+Down | Navigation menu |
 | First / last item | Home / End | Option+Up / Option+Down |
@@ -138,7 +139,7 @@ limits.
 
 ## Updates
 
-Use **Help > Check for updates** or **Help > Version history**. Automatic check
+Use **Help > Check for updates** (Shift+F1) or **Help > Version history**. Automatic check
 frequency is in **Navigation > Settings**. Checks run in the background and
 stay quiet if there's nothing new or the network is unavailable.
 
