@@ -809,6 +809,9 @@ class MainFrame(wx.Frame):
         elif action == "Install update" and not self.confirm_update(entity):
             self.item_list.SetFocus()
             return
+        elif entity.needs_confirmation(action) and not self.confirm_action(entity, action):
+            self.item_list.SetFocus()
+            return
         else:
             if isinstance(self.controller, LiveEntityController):
                 if self.action_in_progress:
@@ -844,6 +847,17 @@ class MainFrame(wx.Frame):
         self.status_bar.SetStatusText(message)
         self.announce_after_focus(message)
         self._request_auto_refresh(queue_if_busy=True)
+
+    def confirm_action(self, entity: Entity, action: str) -> bool:
+        dialog = wx.MessageDialog(
+            self,
+            f"{action} {entity.name}?",
+            f"Confirm {action.lower()}",
+            wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
+        )
+        accepted = dialog.ShowModal() == wx.ID_YES
+        dialog.Destroy()
+        return accepted
 
     def confirm_update(self, entity: Entity) -> bool:
         dialog = wx.MessageDialog(
