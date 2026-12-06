@@ -50,3 +50,36 @@ class LiveFindingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ValidationNamesTests(unittest.TestCase):
+    """Home Assistant 2026.12 rejects the old singular validate_config names."""
+
+    def _admin(self, handler):
+        client = Mock()
+        client.websocket_command.side_effect = handler
+        live = Mock()
+        live.client = client
+        return LiveAdministrationController(live), client
+
+    def test_plural_names_are_sent_first(self) -> None:
+        admin, client = self._admin(lambda m: {"triggers": {"valid": True}, "actions": {"valid": True}})
+        admin._validate("Automations", {"triggers": [{"trigger": "event"}], "actions": []})
+        sent = client.websocket_command.call_args.args[0]
+        self.assertEqual(set(sent) - {"id", "type"}, {"triggers", "actions"})
+
+    def test_older_home_assistant_falls_back_to_singular_names(self) -> None:
+        def handler(message):
+            if "triggers" in message:
+                raise HomeAssistantRequestError("not a valid option, did you mean 'trigger'? at 'triggers'.")
+            return {"trigger": {"valid": True}}
+        admin, client = self._admin(handler)
+        admin._validate("Automations", {"triggers": [{"platform": "event"}]})
+        self.assertEqual(client.websocket_command.call_count, 2)
+        self.assertIn("trigger", client.websocket_command.call_args.args[0])
+
+    def test_other_errors_are_not_retried(self) -> None:
+        admin, client = self._admin(Mock(side_effect=HomeAssistantRequestError("boom")))
+        with self.assertRaisesRegex(HomeAssistantRequestError, "boom"):
+            admin._validate("Scripts", {"sequence": []})
+        self.assertEqual(client.websocket_command.call_count, 1)

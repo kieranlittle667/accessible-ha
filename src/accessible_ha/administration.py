@@ -21,6 +21,7 @@ from accessible_ha.homeassistant.websocket_commands import (
     list_lovelace_dashboards,
     save_lovelace_configuration,
     validate_automation_parts,
+    validate_config_parts,
 )
 from accessible_ha.models import Entity
 
@@ -373,12 +374,20 @@ class LiveAdministrationController:
         if section == "Automations":
             for singular, plural in (("trigger", "triggers"), ("condition", "conditions"), ("action", "actions")):
                 if plural in configuration or singular in configuration:
-                    parts[singular] = configuration.get(plural, configuration.get(singular))
+                    parts[plural] = configuration.get(plural, configuration.get(singular))
         elif "sequence" in configuration:
-            parts["action"] = configuration["sequence"]
+            parts["actions"] = configuration["sequence"]
         if not parts:
             return
-        validation = self.controller.client.websocket_command(validate_automation_parts(1, **parts))
+        client = self.controller.client
+        try:
+            validation = client.websocket_command(validate_config_parts(1, **parts))
+        except HomeAssistantRequestError as error:
+            if "not a valid option" not in str(error):
+                raise
+            # Home Assistant older than 2024.10 only knows the singular names.
+            parts = {name[:-1]: value for name, value in parts.items()}
+            validation = client.websocket_command(validate_automation_parts(1, **parts))
         if not isinstance(validation, dict):
             raise HomeAssistantRequestError("Home Assistant returned invalid configuration validation.")
         for name in parts:

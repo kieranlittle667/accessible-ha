@@ -218,7 +218,7 @@ def test_invalid_automation_parts_never_reach_save():
     live.cached_entities.return_value = EntityCollection([
         Entity("automation.test", "Test", "on", attributes={"id": "original"}),
     ])
-    live.client.websocket_command.return_value = {"trigger": {"valid": False, "error": "bad trigger"}}
+    live.client.websocket_command.return_value = {"triggers": {"valid": False, "error": "bad trigger"}}
     admin = LiveAdministrationController(live)
     item = admin.items("Automations")[0]
     with pytest.raises(ValueError, match="bad trigger"):
@@ -231,9 +231,9 @@ def test_valid_modern_automation_configuration_is_saved_unchanged():
     live.cached_entities.return_value = EntityCollection([
         Entity("automation.test", "Test", "on", attributes={"id": "original"}),
     ])
-    live.client.websocket_command.return_value = {"action": {"valid": True, "error": None}}
+    live.client.websocket_command.return_value = {"actions": {"valid": True, "error": None}}
     admin = LiveAdministrationController(live)
     configuration = {"actions": [{"action": "light.turn_on", "target": {"entity_id": "light.hall"}}]}
     admin.save_configuration(admin.items("Automations")[0], configuration)
-    live.client.websocket_command.assert_called_once_with({"id": 1, "type": "validate_config", "action": configuration["actions"]})
+    live.client.websocket_command.assert_called_once_with({"id": 1, "type": "validate_config", "actions": configuration["actions"]})
     live.client.save_ui_configuration.assert_called_once_with("automation", "original", configuration)

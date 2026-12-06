@@ -70,6 +70,14 @@ def validate_automation_parts(
     return command
 
 
+def validate_config_parts(message_id: int, **parts: object) -> dict[str, Any]:
+    """validate_config with the plural names current Home Assistant expects
+    (triggers, conditions, actions). Older versions used the singular names."""
+    command: dict[str, Any] = {"id": message_id, "type": "validate_config"}
+    command.update({name: value for name, value in parts.items() if value is not None})
+    return command
+
+
 def call_service(
     message_id: int,
     domain: str,

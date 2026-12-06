@@ -13,7 +13,7 @@ def _controller(entities, valid=True):
 
     def command(message):
         if message["type"] == "validate_config":
-            return {k: {"valid": valid, "error": "bad"} for k in ("trigger", "condition", "action") if k in message}
+            return {k: {"valid": valid, "error": "bad"} for k in ("triggers", "conditions", "actions") if k in message}
         if message["type"] == "config/entity_registry/get":
             return {"unique_id": "leave_home"}
         return None
