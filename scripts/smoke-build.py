@@ -20,6 +20,11 @@ def main() -> None:
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = subprocess.SW_HIDE
         options["startupinfo"] = startup
+    check = subprocess.run([str(executable), "--check-tls"], cwd=executable.parent, env=environment,
+                           capture_output=True, timeout=90, **options)
+    print(check.stdout.decode("utf-8", errors="replace") + check.stderr.decode("utf-8", errors="replace")[-3000:])
+    if check.returncode != 0:
+        raise SystemExit("The packaged app could not make a verified HTTPS request.")
     with tempfile.TemporaryFile(mode="w+b") as output:
         process = subprocess.Popen([str(executable), "--demo"], cwd=executable.parent,
                                    env=environment, stdout=output, stderr=output, **options)
