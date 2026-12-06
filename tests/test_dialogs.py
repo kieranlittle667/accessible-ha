@@ -3,8 +3,10 @@ from unittest.mock import patch
 
 import wx
 
-from accessible_ha.gui.dialogs import ConnectionDialog, SecondaryControlDialog, credential_store_label
-from accessible_ha.models import Entity
+from accessible_ha.gui.dialogs import (
+    ConnectionDialog, SecondaryControlDialog, credential_store_label, digits_for_step,
+)
+from accessible_ha.models import AdjustableControl, Entity
 from tests.wx_test_app import get_wx_app
 
 
@@ -28,6 +30,21 @@ class DialogTests(unittest.TestCase):
             self.assertTrue(dialog.token.AcceptsFocus())
         else:
             self.assertIs(focus, dialog.token)
+        dialog.Destroy()
+        frame.Destroy()
+
+    def test_digits_follow_the_step_so_values_are_not_rounded(self) -> None:
+        for step, digits in ((1, 0), (5, 0), (0.5, 1), (0.1, 1), (0.25, 2), (0.01, 2), (0.001, 3)):
+            with self.subTest(step=step):
+                self.assertEqual(digits_for_step(step), digits)
+
+    def test_fine_step_number_keeps_its_precision(self) -> None:
+        frame = wx.Frame(None)
+        control = AdjustableControl("Set value", "Value", "number", 0.25, -1, 1, 0.01)
+        entity = Entity("number.offset", "Offset", "0.25")
+        dialog = SecondaryControlDialog(frame, entity, control)
+        dialog.value_control.SetValue(0.37)
+        self.assertAlmostEqual(dialog.selected_value(), 0.37)
         dialog.Destroy()
         frame.Destroy()
 

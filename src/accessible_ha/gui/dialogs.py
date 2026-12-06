@@ -2,12 +2,28 @@
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 import platform
 
 import wx
 
 from accessible_ha.homeassistant.connection import ConnectionSettings, ConnectionValidationError
 from accessible_ha.models import ActivityEntry, AdjustableControl, Entity
+
+
+def digits_for_step(step: float, maximum: int = 6) -> int:
+    """Decimal places needed to show every value reachable with this step.
+
+    A fixed one-digit display silently rounds a 0.01 step number entity (for
+    example a calibration offset) to 0.1 before it is sent to Home Assistant.
+    """
+    try:
+        exponent = Decimal(str(step)).normalize().as_tuple().exponent
+    except (InvalidOperation, ValueError):
+        return 1
+    if not isinstance(exponent, int):
+        return 1
+    return max(0, min(maximum, -exponent))
 
 
 class AccessibleDialog(wx.Dialog):
@@ -95,7 +111,7 @@ class EntityActionDialog(AccessibleDialog):
                     initial=float(self.control_spec.value),
                     inc=self.control_spec.step,
                 )
-                control.SetDigits(1 if self.control_spec.step < 1 else 0)
+                control.SetDigits(digits_for_step(self.control_spec.step))
                 self.value_control = control
             self.value_control.SetName(label)
             self.value_control.MoveAfterInTabOrder(self.actions)
@@ -156,7 +172,7 @@ class SecondaryControlDialog(AccessibleDialog):
                 initial=float(control.value),
                 inc=control.step,
             )
-            self.value_control.SetDigits(1 if control.step < 1 else 0)
+            self.value_control.SetDigits(digits_for_step(control.step))
         self.value_control.SetName(label)
         sizer.Add(self.value_control, 0, wx.ALL | wx.EXPAND, 10)
         self.finish_layout(sizer, self.value_control)
