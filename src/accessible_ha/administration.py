@@ -190,7 +190,7 @@ class LiveAdministrationController:
         if section == "Logs":
             entries = self.controller.client.system_log()
             log = "\n\n".join(_log_entry_text(entry) for entry in entries)
-            return [
+            items = [
                 AdministrationItem(
                     "logs",
                     section,
@@ -200,6 +200,14 @@ class LiveAdministrationController:
                     log or "No warnings or errors reported.",
                 )
             ]
+            try:
+                full = self.controller.client.error_log()
+                summary = "latest 1000 lines"
+                text = full or "The log is empty."
+            except HomeAssistantRequestError as error:
+                summary, text = "unavailable", str(error)
+            items.append(AdministrationItem("full-log", section, "Full log", summary, {}, text))
+            return items
         domain = self.SECTION_DOMAINS[section]
         return [self._item_for(entity, section) for entity in self.controller.cached_entities().in_domains(domain)]
 
