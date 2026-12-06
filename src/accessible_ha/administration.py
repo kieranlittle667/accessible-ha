@@ -5,6 +5,8 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass
 import json
+import re
+import time
 from typing import Any
 
 from accessible_ha.homeassistant.live_controller import LiveEntityController
@@ -263,22 +265,7 @@ class LiveAdministrationController:
             raise ValueError(
                 f"{item.name} does not expose an editable Home Assistant UI configuration ID."
             )
-        parts = {}
-        if item.section == "Automations":
-            for singular, plural in (("trigger", "triggers"), ("condition", "conditions"), ("action", "actions")):
-                if plural in configuration or singular in configuration:
-                    parts[singular] = configuration.get(plural, configuration.get(singular))
-        elif "sequence" in configuration:
-            parts["action"] = configuration["sequence"]
-        if parts:
-            validation = self.controller.client.websocket_command(validate_automation_parts(1, **parts))
-            if not isinstance(validation, dict):
-                raise HomeAssistantRequestError("Home Assistant returned invalid configuration validation.")
-            for name in parts:
-                result = validation.get(name)
-                if not isinstance(result, dict) or result.get("valid") is not True:
-                    error = result.get("error") if isinstance(result, dict) else "No validation result"
-                    raise ValueError(f"Invalid {name}: {error}")
+        self._validate(item.section, configuration)
         self.controller.client.save_ui_configuration(
             "automation" if item.section == "Automations" else "script",
             config_id,
@@ -312,6 +299,91 @@ class LiveAdministrationController:
         if config_id is None:
             raise ValueError(f"{item.name} has no configuration ID, so Home Assistant keeps no traces for it.")
         return self.SECTION_DOMAINS[item.section], config_id
+
+    def _validate(self, section: str, configuration: dict[str, object]) -> None:
+        parts = {}
+        if section == "Automations":
+            for singular, plural in (("trigger", "triggers"), ("condition", "conditions"), ("action", "actions")):
+                if plural in configuration or singular in configuration:
+                    parts[singular] = configuration.get(plural, configuration.get(singular))
+        elif "sequence" in configuration:
+            parts["action"] = configuration["sequence"]
+        if not parts:
+            return
+        validation = self.controller.client.websocket_command(validate_automation_parts(1, **parts))
+        if not isinstance(validation, dict):
+            raise HomeAssistantRequestError("Home Assistant returned invalid configuration validation.")
+        for name in parts:
+            result = validation.get(name)
+            if not isinstance(result, dict) or result.get("valid") is not True:
+                error = result.get("error") if isinstance(result, dict) else "No validation result"
+                raise ValueError(f"Invalid {name}: {error}")
+
+    def can_run(self, item: AdministrationItem) -> bool:
+        return item.section in self.SECTION_DOMAINS and self._find_entity(item.item_id) is not None
+
+    def run(self, item: AdministrationItem) -> str:
+        entity = self._require_entity(item)
+        if item.section == "Automations":
+            self.controller.client.call_service("automation", "trigger", entity.entity_id)
+            return f"Automation triggered. {item.name}."
+        self.controller.client.call_service("script", "turn_on", entity.entity_id)
+        return f"Script started. {item.name}."
+
+    def can_toggle(self, item: AdministrationItem) -> bool:
+        return item.section == "Automations" and self._find_entity(item.item_id) is not None
+
+    def toggle(self, item: AdministrationItem) -> str:
+        entity = self._require_entity(item)
+        enable = entity.state != "on"
+        self.controller.client.call_service(
+            "automation", "turn_on" if enable else "turn_off", entity.entity_id)
+        self.controller.refresh()
+        return f"Automation {'enabled' if enable else 'disabled'}. {item.name}."
+
+    def delete(self, item: AdministrationItem) -> str:
+        if not self.can_edit(item):
+            raise ValueError(f"{item.name} is read-only or is no longer available.")
+        config_id = self._configuration_id(item)
+        if config_id is None:
+            raise ValueError(f"{item.name} does not expose a Home Assistant UI configuration ID.")
+        kind = "automation" if item.section == "Automations" else "script"
+        self.controller.client.delete_ui_configuration(kind, config_id)
+        self.controller.refresh()
+        return f"{kind.capitalize()} deleted. {item.name}."
+
+    def create(self, section: str, name: str, configuration: dict[str, object]) -> str:
+        if section not in self.SECTION_DOMAINS:
+            raise ValueError(f"{section} cannot be created here.")
+        name = name.strip()
+        if not name:
+            raise ValueError("A name is required.")
+        body = dict(configuration)
+        body["alias"] = name
+        self._validate(section, body)
+        if section == "Automations":
+            kind, config_id = "automation", str(int(time.time() * 1000))
+            for key, value in (("description", ""), ("triggers", []), ("conditions", []),
+                               ("actions", []), ("mode", "single")):
+                if not any(k in body for k in (key, key[:-1])):
+                    body[key] = value
+        else:
+            kind = "script"
+            config_id = re.sub(r"[^a-z0-9]+", "_", name.casefold()).strip("_")
+            if not config_id:
+                raise ValueError("The script name must contain letters or numbers.")
+            if self._find_entity(f"script.{config_id}") is not None:
+                raise ValueError(f"A script called {config_id} already exists; choose another name.")
+            body.setdefault("sequence", [])
+        self.controller.client.save_ui_configuration(kind, config_id, body)
+        self.controller.refresh()
+        return f"{kind.capitalize()} created. {name}."
+
+    def _require_entity(self, item: AdministrationItem) -> Entity:
+        entity = self._find_entity(item.item_id)
+        if entity is None:
+            raise ValueError(f"{item.name} is no longer available.")
+        return entity
 
     def _find_entity(self, entity_id: str) -> Entity | None:
         return next(

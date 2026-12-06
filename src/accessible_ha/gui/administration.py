@@ -336,11 +336,21 @@ class LiveAdministrationDialog(wx.Dialog):
         actions = wx.BoxSizer(wx.HORIZONTAL)
         self.edit_button = wx.Button(self, label="&Edit...")
         self.trace_button = wx.Button(self, label="&Traces...")
+
+        self.run_button = wx.Button(self, label="R&un")
+        self.toggle_button = wx.Button(self, label="E&nable or disable")
+        self.new_button = wx.Button(self, label="&New...")
+        self.delete_button = wx.Button(self, label="&Delete...")
         self.refresh_button = wx.Button(self, label="&Refresh")
         close_button = wx.Button(self, wx.ID_CLOSE, "&Close")
         for button in (
             self.edit_button,
             self.trace_button,
+
+            self.run_button,
+            self.toggle_button,
+            self.new_button,
+            self.delete_button,
             self.refresh_button,
             close_button,
         ):
@@ -355,6 +365,11 @@ class LiveAdministrationDialog(wx.Dialog):
         self.list.Bind(wx.EVT_LISTBOX, self.on_item_change)
         self.edit_button.Bind(wx.EVT_BUTTON, self.on_edit)
         self.trace_button.Bind(wx.EVT_BUTTON, self.on_traces)
+
+        self.run_button.Bind(wx.EVT_BUTTON, self.on_run)
+        self.toggle_button.Bind(wx.EVT_BUTTON, self.on_toggle)
+        self.new_button.Bind(wx.EVT_BUTTON, self.on_new)
+        self.delete_button.Bind(wx.EVT_BUTTON, self.on_delete)
         self.refresh_button.Bind(wx.EVT_BUTTON, self.on_refresh)
         close_button.Bind(wx.EVT_BUTTON, lambda _event: self.EndModal(wx.ID_CLOSE))
         self.Bind(wx.EVT_CLOSE, lambda _event: self.EndModal(wx.ID_CLOSE))
@@ -392,6 +407,12 @@ class LiveAdministrationDialog(wx.Dialog):
         self.details.SetValue(item.configuration_text() if item else "No items in this category.")
         self.edit_button.Enable(bool(item and self.controller.can_edit(item)))
         self.trace_button.Enable(bool(item and self.controller.can_trace(item)))
+
+        self.run_button.Enable(bool(item and self.controller.can_run(item)))
+        self.toggle_button.Enable(bool(item and self.controller.can_toggle(item)))
+        self.delete_button.Enable(bool(item and self.controller.can_edit(item)
+                                        and item.section != "Dashboards"))
+        self.new_button.Enable(self.selected_section() in {"Automations", "Scripts"})
 
     def on_section_change(self, _event: wx.CommandEvent) -> None:
         self.refresh_items()
@@ -448,6 +469,55 @@ class LiveAdministrationDialog(wx.Dialog):
         dialog.ShowModal()
         dialog.Destroy()
         self.list.SetFocus()
+
+
+    def _perform(self, operation, message: str, keep_id: str | None = None) -> None:
+        try:
+            result = run_network_task(self, operation, message)
+            self.refresh_items(keep_id)
+            self.status.SetLabel(result)
+            self.announce(result)
+        except (HomeAssistantRequestError, ValueError) as error:
+            self.status.SetLabel(str(error))
+            self.announce(str(error))
+        self.list.SetFocus()
+
+    def on_run(self, _event: wx.CommandEvent) -> None:
+        item = self.selected_item()
+        if item is not None and self.controller.can_run(item):
+            self._perform(lambda: self.controller.run(item), "Running...", item.item_id)
+
+    def on_toggle(self, _event: wx.CommandEvent) -> None:
+        item = self.selected_item()
+        if item is not None and self.controller.can_toggle(item):
+            self._perform(lambda: self.controller.toggle(item), "Updating...", item.item_id)
+
+    def on_new(self, _event: wx.CommandEvent) -> None:
+        section = self.selected_section()
+        if section not in {"Automations", "Scripts"}:
+            return
+        dialog = ConfigurationEditorDialog(self, section)
+        accepted = dialog.ShowModal() == wx.ID_OK
+        values = dialog.values() if accepted else None
+        dialog.Destroy()
+        if values is not None:
+            name, configuration = values
+            self._perform(lambda: self.controller.create(section, name, configuration), "Creating...")
+
+    def on_delete(self, _event: wx.CommandEvent) -> None:
+        item = self.selected_item()
+        if item is None or not self.controller.can_edit(item) or item.section == "Dashboards":
+            return
+        confirmation = wx.MessageDialog(
+            self,
+            f"Permanently delete {item.name} from Home Assistant? This cannot be undone here.",
+            "Confirm deletion",
+            wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
+        )
+        accepted = confirmation.ShowModal() == wx.ID_YES
+        confirmation.Destroy()
+        if accepted:
+            self._perform(lambda: self.controller.delete(item), "Deleting...")
 
     def on_refresh(self, _event: wx.CommandEvent) -> None:
         try:

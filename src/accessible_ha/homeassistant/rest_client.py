@@ -204,6 +204,12 @@ class HomeAssistantRestClient:
             configuration,
         )
 
+    def delete_ui_configuration(self, kind: str, config_id: str) -> object:
+        return self._request(
+            "DELETE",
+            f"/api/config/{quote(kind, safe='')}/config/{quote(config_id, safe='')}",
+        )
+
     def websocket_command(self, command: dict[str, object]) -> object:
         from accessible_ha.homeassistant.websocket_client import HomeAssistantWebSocketClient
 
