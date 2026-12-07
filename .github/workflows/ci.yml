@@ -102,3 +102,11 @@ jobs:
         run: |
           python scripts/build-linux-app.py
           xvfb-run -a python scripts/smoke-build.py dist/linux/accessible-ha/accessible-ha
+
+      - name: Keep the Linux archive for testing
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: accessible-ha-Linux-test-build
+          path: dist/linux/accessible-ha-Linux-x86_64.tar.gz
+          retention-days: 14
+          if-no-files-found: error
