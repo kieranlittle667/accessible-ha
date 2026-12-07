@@ -16,7 +16,10 @@ class NetworkTaskCancelled(HomeAssistantRequestError):
     """The user stopped waiting. Home Assistant may still have completed the request."""
 
 
-def run_network_task(parent: wx.Window, operation: Callable[[], T], message: str = "Waiting for Home Assistant...") -> T:
+def run_network_task(
+    parent: wx.Window, operation: Callable[[], T], message: str = "Waiting for Home Assistant...",
+    title: str = "Home Assistant",
+) -> T:
     """Wait in an accessible native modal loop, never in the wx event handler.
 
     The wait can be cancelled with the Cancel button or Escape so a slow or
@@ -24,7 +27,7 @@ def run_network_task(parent: wx.Window, operation: Callable[[], T], message: str
     closing a socket does not cancel a service or configuration save on HA, so
     the request is never retried and its eventual result is ignored.
     """
-    dialog = wx.Dialog(parent, title="Home Assistant")
+    dialog = wx.Dialog(parent, title=title)
     sizer = wx.BoxSizer(wx.VERTICAL)
     label = wx.StaticText(dialog, label=message)
     sizer.Add(label, 0, wx.ALL, 20)

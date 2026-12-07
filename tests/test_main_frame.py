@@ -445,6 +445,22 @@ class MainFrameTests(unittest.TestCase):
         show.assert_called_once_with(release, [release])
         frame.Destroy()
 
+    def test_no_second_update_check_while_the_update_window_is_open(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
+        release = Release("v99.0.0", "https://example.test/release", "notes", ())
+        busy = []
+
+        def while_open(*_args) -> None:
+            with patch("accessible_ha.gui.main_frame.threading.Thread") as thread:
+                frame.on_update_check_timer(None)
+            busy.append(thread.called)
+
+        with patch.object(frame, "_show_update_available", side_effect=while_open):
+            frame._complete_update_check([release], None, False)
+        self.assertEqual(busy, [False])
+        self.assertFalse(frame.update_check_in_progress)
+
     def test_primary_action_executes_first_operating_action_without_dialog(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
         self.addCleanup(self._destroy_frame, frame)
