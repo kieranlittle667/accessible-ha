@@ -787,7 +787,7 @@ class MainFrameTests(unittest.TestCase):
 
     def test_global_hotkey_registration_uses_saved_shortcut_and_can_raise_window(self) -> None:
         self.config.Write(GLOBAL_HOTKEY_KEY, "Ctrl+Alt+H")
-        with patch.object(MainFrame, "RegisterHotKey", return_value=True) as register:
+        with patch("accessible_ha.gui.main_frame.platform.system", return_value="Windows"),                 patch.object(MainFrame, "RegisterHotKey", return_value=True) as register:
             frame = MainFrame(DemoEntityController(), self.config)
             self.addCleanup(self._destroy_frame, frame)
         register.assert_called_once_with(frame.global_hotkey_id, wx.MOD_CONTROL | wx.MOD_ALT, ord("H"))
@@ -806,6 +806,15 @@ class MainFrameTests(unittest.TestCase):
             frame.on_close(Mock())
         unregister.assert_called_once_with(frame.global_hotkey_id)
         frame.Destroy()
+
+    def test_global_hotkey_is_reported_unavailable_on_linux(self) -> None:
+        self.config.Write(GLOBAL_HOTKEY_KEY, "Ctrl+Alt+H")
+        with patch("accessible_ha.gui.main_frame.platform.system", return_value="Linux"),                 patch.object(MainFrame, "RegisterHotKey") as register:
+            frame = MainFrame(DemoEntityController(), self.config)
+            self.addCleanup(self._destroy_frame, frame)
+            self.assertEqual(frame._apply_global_hotkey("Ctrl+Alt+H"), "Global hotkeys are not available on Linux.")
+        register.assert_not_called()
+        self.assertFalse(frame.global_hotkey_registered)
 
     def test_disconnected_administration_does_not_show_demo_content(self) -> None:
         frame = MainFrame(BlankEntityController(), self.config)
