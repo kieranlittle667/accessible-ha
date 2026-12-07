@@ -72,6 +72,7 @@ def main() -> None:
         sys.executable, "-m", "PyInstaller",
         "--name", APP_NAME,
         "--noconfirm",
+        "--strip",  # wxPython is built from source here and carries debug symbols
         f"--distpath={dist_dir}",
         f"--workpath={build_dir}",
         f"--specpath={spec_dir}",
