@@ -13,12 +13,17 @@ runs:
           libnotify-dev \
           libjpeg-dev libpng-dev libtiff-dev libsm-dev libdbus-1-dev libspeechd2
 
+    - name: Read the wxPython pin
+      id: wx
+      shell: bash
+      run: echo "pin=$(grep -E '^wxPython==' requirements-release.txt | cut -d= -f3 | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
+
     - name: Restore the wxPython wheel
       id: wheel-cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/wxpython-wheel
-        key: wxpython-wheel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.python-version', 'requirements-release.txt') }}
+        key: wxpython-wheel-${{ runner.os }}-${{ runner.arch }}-${{ steps.wx.outputs.pin }}-${{ hashFiles('.python-version') }}
 
     - name: Build the wxPython wheel
       if: steps.wheel-cache.outputs.cache-hit != 'true'
