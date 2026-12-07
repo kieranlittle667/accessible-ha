@@ -15,7 +15,7 @@ runs:
 
     - name: Restore the wxPython wheel
       id: wheel-cache
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/wxpython-wheel
         key: wxpython-wheel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.python-version', 'requirements-release.txt') }}
@@ -26,6 +26,13 @@ runs:
       run: |
         python -m pip install --upgrade -c requirements-release.txt "pip==26.2.1" setuptools
         python -m pip wheel --no-deps -c requirements-release.txt wxPython -w ~/wxpython-wheel
+
+    - name: Save the wxPython wheel
+      if: steps.wheel-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/wxpython-wheel
+        key: ${{ steps.wheel-cache.outputs.cache-primary-key }}
 
     - name: Install package
       shell: bash
