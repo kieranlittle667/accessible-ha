@@ -66,11 +66,9 @@ class DialogTests(unittest.TestCase):
         focus = wx.Window.FindFocus()
         if focus is None and wx.Platform == "__WXMAC__":
             self.assertTrue(any(child.AcceptsFocus() for child in dialog.value_control.GetChildren()))
-        elif focus is dialog and wx.Platform == "__WXGTK__":
-            # Without a window manager (xvfb in CI) GTK leaves focus on the dialog itself.
-            self.assertTrue(any(child.AcceptsFocus() for child in dialog.value_control.GetChildren()))
-        else:
-            self.assertIs(focus.GetParent(), dialog.value_control)
+        elif wx.Platform == "__WXGTK__":
+            # GTK's spin control is a single widget, so focus lands on the control itself.
+            self.assertIs(focus, dialog.value_control)
         dialog.Destroy()
         frame.Destroy()
 
