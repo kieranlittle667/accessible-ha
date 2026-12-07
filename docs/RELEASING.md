@@ -227,8 +227,10 @@ with an explicit new instance and fresh PyInstaller environment so the helper
 cannot be mistaken for the updated app. Restart failures report the installation
 path for reopening in Finder; they do not discard the installed update or backup.
 
-Recovery backups can contain private settings/logs. Remove them manually only
-after verifying the new app. They are not removed by helper cleanup. Successful
+The previous version is only kept until the app next starts, which deletes it.
+Folders left by an update that failed before the swap go after one day. A
+Windows swap that never finished (both `new` and `previous` present) is left
+alone for manual recovery. Successful
 temporary helpers are eligible for cleanup after one day; failed helpers are
 retained for diagnosis. Logs are `Logs/Update.log` on Windows and
 `~/Library/Logs/accessible-ha/Update.log` on macOS, where the user can write even

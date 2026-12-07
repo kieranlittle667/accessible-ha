@@ -9,10 +9,12 @@ import hashlib
 import os
 from pathlib import Path
 import platform
+import plistlib
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from typing import Iterable
 from urllib.parse import urlsplit
@@ -553,6 +555,54 @@ def _show_updater_error(message: str) -> None:
         app.Destroy()
     except Exception:
         pass
+
+
+def remove_old_versions(target: Path | None = None, max_age_seconds: int = 86_400) -> None:
+    """Delete the earlier copies of the app that updates leave beside it.
+
+    Only call this from a running app: that it started is the evidence that the
+    previous version is no longer needed for recovery.
+    """
+    target = target or installation_root()
+    if target is None or platform.system() not in {"Windows", "Darwin"}:
+        return
+    cutoff = time.time() - max_age_seconds
+    for folder in target.parent.glob(".accessible-ha-update-*"):
+        try:
+            if folder.is_symlink() or folder.is_junction() or not folder.is_dir():
+                continue
+            names = {entry.name for entry in folder.iterdir()}
+            # Anything else in there was not put there by the updater. Both
+            # "new" and "previous" mean a swap that never finished, where
+            # "previous" may hold the only copy of someone's settings.
+            if not names <= {"new", "previous", "previous.app"} or {"new", "previous"} <= names:
+                continue
+            # A recent folder may belong to an update that is still being staged.
+            if not _holds_replaced_version(folder, names) and folder.stat().st_mtime >= cutoff:
+                continue
+            shutil.rmtree(folder)
+            _write_update_log(target, f"Removed the earlier version in {folder.name}.")
+        except OSError:
+            pass  # Still in use or not ours to delete; the next start tries again.
+
+
+def _holds_replaced_version(folder: Path, names: set[str]) -> bool:
+    if names == {"previous"}:  # Windows only creates this by moving the old app.
+        return True
+    if names != {"previous.app"}:
+        return False
+    # On Mac the same path holds the new bundle until the two are exchanged.
+    try:
+        with (folder / "previous.app/Contents/Info.plist").open("rb") as source:
+            info = plistlib.loads(source.read(64 * 1024))
+        version = parse_version(str(info["CFBundleShortVersionString"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return version is not None and version < parse_version(__version__)
+
+
+def remove_old_versions_in_background() -> None:
+    threading.Thread(target=remove_old_versions, daemon=True).start()
 
 
 def cleanup_stale_updaters(max_age_seconds: int = 86_400) -> None:

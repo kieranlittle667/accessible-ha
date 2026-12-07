@@ -21,7 +21,8 @@ retained; this does not provide Apple notarization or suppress Gatekeeper.
 - Exchange complete installed/staged bundles with `renamex_np(RENAME_SWAP)` on a
   compatible local volume. This removes the intermediate missing-app path from
   the previous two-rename Mac algorithm. The old bundle remains beside the app
-  at `.accessible-ha-update-*/previous.app`; unsupported volumes are refused.
+  at `.accessible-ha-update-*/previous.app` until the app next starts;
+  unsupported volumes are refused.
 - Restart the explicit updated bundle through `open -n -a`, so LaunchServices
   starts a new instance instead of activating the helper with the same bundle
   identifier. Report launch failure with the installed app's Finder path.
@@ -79,8 +80,8 @@ does not connect to HA or read saved credentials.
 5. Repeat on Apple Silicon and Intel (and Rosetta if supporting that path).
    Test an altered ZIP/manifest, a read-only installation and insufficient folder
    permissions. Signature errors must never offer an unsigned-install fallback.
-6. Retain the old bundle until the new app has been checked, then remove unneeded
-   private recovery copies manually. Do not remove the only known working copy.
+6. Confirm that the `.accessible-ha-update-*` folder beside the app has gone once
+   the updated app is running.
 
 ## Troubleshooting and recovery
 
@@ -92,7 +93,7 @@ an incompatible removable filesystem. Do not disable Gatekeeper or recursively
 remove quarantine attributes to bypass an update failure.
 
 Before a successful swap, `previous.app` contains the staged new bundle; after
-the swap it contains the old bundle. Confirm versions and the success message in
+the swap it contains the old bundle, until the app next starts. Confirm versions and the success message in
 `~/Library/Logs/accessible-ha/Update.log` before using it for recovery. An update
 that installed successfully but failed to relaunch can usually be opened directly
 in Finder. If recovering an older bundle, quit both app/helper processes first
