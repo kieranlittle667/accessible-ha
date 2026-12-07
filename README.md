@@ -2,7 +2,7 @@
 
 accessible-ha is an accessible desktop client for [Home Assistant](https://www.home-assistant.io/). It uses native lists, menus and dialogs rather than a web dashboard, and is written in Python using wxPython.
 
-I've tested accessible-ha with NVDA on Windows and VoiceOver on macOS.
+I've tested accessible-ha with NVDA on Windows and VoiceOver on macOS. The Linux version hasn't been tried with Orca yet.
 
 ## Features
 
@@ -18,9 +18,10 @@ I've tested accessible-ha with NVDA on Windows and VoiceOver on macOS.
 - [Windows (64-bit)](https://github.com/kieranlittle667/accessible-ha/releases/latest/download/accessible-ha-Windows-x86_64.zip)
 - [macOS (Apple Silicon)](https://github.com/kieranlittle667/accessible-ha/releases/latest/download/accessible-ha-macOS-arm64.zip)
 - [macOS (Intel)](https://github.com/kieranlittle667/accessible-ha/releases/latest/download/accessible-ha-macOS-x86_64.zip)
+- [Linux (64-bit)](https://github.com/kieranlittle667/accessible-ha/releases/latest/download/accessible-ha-Linux-x86_64.tar.gz)
 - [Latest release and release notes](https://github.com/kieranlittle667/accessible-ha/releases/latest)
 
-Extract the ZIP and open the app. See the [user guide](docs/guide.md) for installation, connecting to your server and keyboard shortcuts.
+Extract the archive and open the app. See the [user guide](docs/guide.md) for installation, connecting to your server and keyboard shortcuts.
 
 ## Documentation
 
