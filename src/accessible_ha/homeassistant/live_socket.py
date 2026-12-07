@@ -35,6 +35,7 @@ class LiveStateSubscription(threading.Thread):
         connect=websocket.create_connection,
         ping_seconds: float = 30,
         max_backoff: float = 60,
+        renew_token: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(daemon=True, name="ha-live-state")
         self.connection = connection
@@ -47,6 +48,9 @@ class LiveStateSubscription(threading.Thread):
         self._stop_requested = threading.Event()
         self._socket = None
         self._next_id = 1
+        self._renew_token = renew_token
+        self._renewed = False
+        self._backoff = 2.0
 
     # -- control ---------------------------------------------------------
     def stop(self) -> None:
@@ -60,21 +64,28 @@ class LiveStateSubscription(threading.Thread):
 
     # -- thread body -----------------------------------------------------
     def run(self) -> None:
-        backoff = 2.0
         while not self._stop_requested.is_set():
             try:
                 self._session()
-                backoff = 2.0
             except _AuthRejected as error:
-                self._report(False, str(error))
-                return  # A rejected token will not start working by retrying.
+                # A browser sign-in expires, so try once with a fresh token. Otherwise a
+                # rejected token will not start working by retrying.
+                if self._renew_token is None or self._renewed:
+                    self._report(False, str(error))
+                    return
+                try:
+                    self._renew_token()
+                    self._renewed = True
+                    continue
+                except Exception as failure:
+                    self._report(False, f"Live updates disconnected: {failure}")
             except Exception as error:  # network loss, protocol error, closed socket
                 if self._stop_requested.is_set():
                     return
                 self._report(False, f"Live updates disconnected: {error}")
-            if self._stop_requested.wait(backoff):
+            if self._stop_requested.wait(self._backoff):
                 return
-            backoff = min(backoff * 2, self._max_backoff)
+            self._backoff = min(self._backoff * 2, self._max_backoff)
 
     def _report(self, connected: bool, message: str) -> None:
         try:
@@ -106,6 +117,8 @@ class LiveStateSubscription(threading.Thread):
                 "id": subscribe_id, "type": "subscribe_events", "event_type": "state_changed",
             }))
             self._wait_for_result(socket, subscribe_id)
+            # Connected, so a later drop starts afresh.
+            self._backoff, self._renewed = 2.0, False
             self._report(True, "Live updates connected.")
             self._listen(socket, subscribe_id)
         finally:

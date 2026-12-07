@@ -1073,6 +1073,7 @@ class MainFrame(wx.Frame):
             lambda: getattr(client, "_access_token", ""),
             lambda entity_id, state: wx.CallAfter(self._on_live_event, controller, entity_id, state),
             lambda connected, message: wx.CallAfter(self._on_live_status, controller, connected, message),
+            renew_token=getattr(client, "token_renewer", None),
         )
         self.live_subscription = subscription
         subscription.start()
@@ -1102,8 +1103,12 @@ class MainFrame(wx.Frame):
             return
         if controller.apply_state_change(entity_id, new_state):
             self._live_structure_changed = True
-        self.entity_collection = controller.cached_entities()
-        entity = self.entity_collection.get(entity_id)
+        collection = controller.cached_entities()
+        if collection is not self.entity_collection:
+            # A background refresh replaced the entities, so none carry favourites yet.
+            self.entity_collection = collection
+            self._apply_favourites()
+        entity = collection.get(entity_id)
         if entity is not None:
             entity.favorite = entity_id in self.favourite_entity_ids
         if not self._live_flush_pending:

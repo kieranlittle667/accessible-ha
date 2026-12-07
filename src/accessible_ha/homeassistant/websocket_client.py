@@ -15,6 +15,10 @@ from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError
 MAX_MESSAGE_BYTES = 32 * 1024 * 1024
 
 
+class WebSocketTokenRejected(HomeAssistantRequestError):
+    """Authentication failed, so no command was sent."""
+
+
 class _BoundedWebSocket(websocket.WebSocket):
     """Bound reads while websocket-client assembles frames and fragments."""
 
@@ -71,7 +75,7 @@ class HomeAssistantWebSocketClient:
             socket.send(json.dumps({"type": "auth", "access_token": self._access_token}))
             authentication = self._receive(socket, deadline)
             if authentication.get("type") != "auth_ok":
-                raise HomeAssistantRequestError(
+                raise WebSocketTokenRejected(
                     "Home Assistant rejected the token for WebSocket access."
                 )
             results = []
