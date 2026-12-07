@@ -18,6 +18,7 @@ accessible-ha is a keyboard and screen-reader friendly desktop client for Home A
 - [Settings](#settings)
 - [Live updates](#live-updates)
 - [macOS notes](#macos-notes)
+- [Linux notes](#linux-notes)
 - [Application updates](#application-updates)
 - [Troubleshooting and reporting problems](#troubleshooting-and-reporting-problems)
 
@@ -32,6 +33,12 @@ Download the appropriate ZIP from the [latest release](https://github.com/kieran
 ### macOS
 
 Choose the arm64 ZIP for Apple Silicon or the x86_64 ZIP for Intel Macs. Extract it and move accessible-ha.app to Applications, or to your own Applications folder if you cannot write to the system Applications folder. Open the app from there.
+
+### Linux
+
+Download `accessible-ha-Linux-x86_64.tar.gz` and unpack it anywhere you can write to. Run `accessible-ha` from the unpacked `accessible-ha` folder. To add it to your application menu, copy `accessible-ha.desktop` to `~/.local/share/applications` and set its `Exec` line to the full path of the `accessible-ha` program.
+
+You need a 64-bit distribution with glibc 2.34 or later, such as Ubuntu 22.04, Debian 12 or Fedora 36, or newer, and a GTK 3 desktop. Credentials are stored in your desktop keyring, so GNOME Keyring or KWallet (the Secret Service) must be running and unlocked. See [Linux notes](#linux-notes).
 
 Windows packages are not Authenticode-signed and Mac packages use a local signing identity rather than Apple notarisation. The operating system may display a trust warning. Only open packages obtained from a trusted source. Application update signatures are separate from operating-system code signing.
 
@@ -191,9 +198,21 @@ Use Option+M or the VoiceOver context menu command for entity actions. Command+R
 
 Allow Local Network access in System Settings > Privacy & Security > Local Network when connecting to a LAN server. Keychain prompts concern access to the stored token. Gatekeeper concerns the app's signing identity. Repeated Local Network prompts can occur with the current local signing arrangement; see [Mac permissions](MACOS_PERMISSIONS.md).
 
+## Linux notes
+
+accessible-ha speaks through Orca when it is running, and through Speech Dispatcher otherwise. Orca 49 or later is needed for the Orca route. I haven't tested it with Orca yet, so please report anything that isn't announced properly.
+
+The keyboard shortcuts are the Windows ones. Use Shift+F10 or the Menu key for entity actions.
+
+Settings are in `~/.config/accessible-ha/accessible-ha.conf`, or under `$XDG_CONFIG_HOME` if you set it. The global show shortcut isn't available on Linux.
+
+If saving a connection fails with a message about the desktop keyring, install and start GNOME Keyring or KWallet, unlock it, and try again.
+
 ## Application updates
 
 Open Help > Check for updates, or press Shift+F1. Help > Version history opens the release history. Automatic check frequency is configurable in Settings.
+
+On Linux, updates are manual. Help > Check for updates tells you when a new version is out and opens the release page. Download the new tarball and unpack it over your current copy.
 
 Packaged versions from 0.2.3 require signed update metadata and matching package hashes. If using an older version, manually install a current trusted release rather than relying on its old updater.
 

@@ -92,7 +92,7 @@ class MainFrame(wx.Frame):
         self.macos_context_menu = None
         self.items: list[Entity | ActivityEntry] = []
         # This internal namespace is deliberately retained for settings compatibility.
-        self.config = config or wx.Config("Accessible Home Assistant")
+        self.config = config or self._open_config()
         self.global_hotkey_text = self.config.Read(GLOBAL_HOTKEY_KEY, "")
         self.global_hotkey_id = wx.NewIdRef()
         self.global_hotkey_registered = False
@@ -310,6 +310,14 @@ class MainFrame(wx.Frame):
         if self.macos_context_menu is not None:
             self.macos_context_menu.refresh()
 
+    @staticmethod
+    def _open_config() -> wx.ConfigBase:
+        if platform.system() == "Linux":
+            from accessible_ha.linux import config_file
+
+            return wx.FileConfig("Accessible Home Assistant", localFilename=str(config_file()))
+        return wx.Config("Accessible Home Assistant")
+
     def current_view(self) -> str:
         return self.views.GetStringSelection()
 
@@ -388,6 +396,9 @@ class MainFrame(wx.Frame):
         if binding is None:
             return "Global show hotkey disabled."
         modifiers, keycode = binding
+        if platform.system() == "Linux":
+            self.global_hotkey_registered = False
+            return "Global hotkeys are not available on Linux."
         try:
             self.global_hotkey_registered = self.RegisterHotKey(
                 self.global_hotkey_id, modifiers, keycode

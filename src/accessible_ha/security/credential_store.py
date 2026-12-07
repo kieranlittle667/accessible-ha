@@ -10,6 +10,16 @@ class CredentialStoreUnavailable(RuntimeError):
     pass
 
 
+def _vault_problem(error: Exception, action: str) -> str:
+    """Say what went wrong, naming the missing keyring service on Linux."""
+    if platform.system() == "Linux" and type(error).__name__ in {"NoKeyringError", "InitError"}:
+        return (
+            f"Could not {action} because no desktop keyring is running. Install and start "
+            "GNOME Keyring or KWallet (the Secret Service), unlock it, and try again."
+        )
+    return f"Could not {action} in the operating system vault. Check that it is unlocked."
+
+
 class CredentialStore:
     """Persist Home Assistant credentials directly in the OS credential vault.
 
@@ -47,9 +57,7 @@ class CredentialStore:
         except CredentialStoreUnavailable:
             raise
         except Exception as error:
-            raise CredentialStoreUnavailable(
-                "Could not save credentials in the operating system vault. Check that it is unlocked."
-            ) from error
+            raise CredentialStoreUnavailable(_vault_problem(error, "save credentials")) from error
 
     def _get_password(self, service: str, account: str) -> str | None:
         try:
@@ -58,7 +66,7 @@ class CredentialStore:
             raise
         except Exception as error:
             raise CredentialStoreUnavailable(
-                "Could not read credentials from the operating system vault. Check that it is unlocked."
+                _vault_problem(error, "read credentials").replace("in the", "from the")
             ) from error
 
     def _delete_password(self, service: str, account: str) -> None:
@@ -68,7 +76,7 @@ class CredentialStore:
             raise
         except Exception as error:
             raise CredentialStoreUnavailable(
-                "Could not delete credentials from the operating system vault. Check that it is unlocked."
+                _vault_problem(error, "delete credentials").replace("in the", "from the")
             ) from error
 
     def _macos_update_or_set_password(

@@ -183,3 +183,60 @@ jobs:
             dist/accessible-ha-Windows-x86_64.zip
             dist/build-provenance.json
           if-no-files-found: error
+
+  linux-app:
+    name: Linux app (x86_64)
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+          check-latest: true
+          cache: pip
+
+      - name: Validate release tag and main ancestry
+        run: python scripts/check-release.py
+
+      - name: Set up Linux build
+        uses: ./.github/actions/linux-setup
+
+      - name: Run tests
+        run: xvfb-run -a python -m pytest -q --tb=short
+
+      - name: Check installed dependencies
+        run: python -m pip check
+
+      - name: Check dependency advisories
+        run: python -m pip_audit --skip-editable
+
+      - name: Check high-severity Python security findings
+        run: python -m bandit -r src scripts -lll
+
+      - name: Check build architecture
+        run: python -c "import platform; assert platform.machine().lower() == 'x86_64'"
+
+      - name: Build app
+        run: python scripts/build-linux-app.py
+
+      - name: Smoke test packaged app
+        run: xvfb-run -a python scripts/smoke-build.py dist/linux/accessible-ha/accessible-ha
+
+      - name: Record build provenance
+        run: xvfb-run -a python scripts/check-release.py --record dist/build-provenance.json
+
+      - name: Upload app artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: accessible-ha-Linux
+          path: |
+            dist/linux/accessible-ha-Linux-x86_64.tar.gz
+            dist/build-provenance.json
+          if-no-files-found: error

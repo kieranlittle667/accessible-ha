@@ -10,7 +10,10 @@ def main() -> None:
     from accessible_ha.tls import use_bundled_certificates
     from accessible_ha.updater import apply_update_from_command_line, cleanup_stale_updaters
 
+    from accessible_ha.linux import restore_library_path
+
     use_bundled_certificates()
+    restore_library_path()
     if sys.argv[1:] == ["--check-tls"]:
         # Used by the packaging smoke test: one verified HTTPS request, then exit.
         from urllib.error import HTTPError

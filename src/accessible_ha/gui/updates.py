@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import platform
 import webbrowser
 
 import wx
@@ -13,11 +14,17 @@ class UpdateAvailableDialog(wx.Dialog):
     def __init__(self, parent: wx.Window, release: Release, release_notes: str) -> None:
         super().__init__(parent, title="Update available", size=(720, 520))
         self.release = release
+        manual = platform.system() == "Linux"
         self.install_id = wx.NewIdRef()
         panel = wx.Panel(self)
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(
-            wx.StaticText(panel, label=f"accessible-ha {release.tag} is available."),
+            wx.StaticText(
+                panel,
+                label=f"accessible-ha {release.tag} is available."
+                + (" Download the Linux archive from the release page and unpack it over your current copy."
+                   if manual else ""),
+            ),
             0,
             wx.ALL | wx.EXPAND,
             12,
@@ -33,7 +40,10 @@ class UpdateAvailableDialog(wx.Dialog):
         install = wx.Button(panel, id=self.install_id, label="&Download and install")
         release_page = wx.Button(panel, label="Open &release page")
         later = wx.Button(panel, wx.ID_CANCEL, "&Later")
-        buttons.Add(install, 0, wx.RIGHT, 8)
+        if manual:
+            install.Hide()
+        else:
+            buttons.Add(install, 0, wx.RIGHT, 8)
         buttons.Add(release_page, 0, wx.RIGHT, 8)
         buttons.Add(later)
         sizer.Add(buttons, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 12)
@@ -46,7 +56,7 @@ class UpdateAvailableDialog(wx.Dialog):
         self.Bind(wx.EVT_BUTTON, lambda _event: self.EndModal(int(self.install_id)), install)
         self.Bind(wx.EVT_BUTTON, self._open_release_page, release_page)
         self.CentreOnParent()
-        install.SetFocus()
+        (release_page if manual else install).SetFocus()
 
     def _open_release_page(self, _event: wx.CommandEvent) -> None:
         webbrowser.open(safe_release_page(self.release))

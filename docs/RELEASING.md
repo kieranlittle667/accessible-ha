@@ -180,6 +180,12 @@ freshness service, a server can still suppress updates or replay a still-valid
 newer signed release for an older client. This protocol does not prove that a
 release is the latest available one.
 
+## Linux
+
+Release Builds also builds `accessible-ha-Linux-x86_64.tar.gz` on `ubuntu-22.04`, so the bundle runs on glibc 2.35 and later. PyPI has no wheel of wxPython for Linux, so the workflow builds one from source and caches it. The build removes the GTK, ATK, AT-SPI, GLib, audio and X libraries so the desktop's own are used, and a packaged-app HTTPS check and an `xvfb` smoke test run before the archive is kept.
+
+Linux updates are manual in this release. The signed update manifest covers only the Windows and Mac packages, so `sign-and-publish.ps1` doesn't need to change: it leaves the Linux tarball on the draft release as it is. Download the artifact from the build run, check its commit record, and attach it to the release before publishing.
+
 ## Archive and installation contract
 
 The Windows ZIP contains the complete `accessible-ha` folder and executable.

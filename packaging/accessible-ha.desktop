@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Accessible Home Assistant
+Comment=An accessible desktop client for Home Assistant
+Exec=accessible-ha
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=home assistant;smart home;accessibility;screen reader;
+StartupNotify=true
