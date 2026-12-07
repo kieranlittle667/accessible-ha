@@ -69,6 +69,8 @@ class DialogTests(unittest.TestCase):
         elif wx.Platform == "__WXGTK__":
             # GTK's spin control is a single widget, so focus lands on the control itself.
             self.assertIs(focus, dialog.value_control)
+        else:
+            self.assertIs(focus.GetParent(), dialog.value_control)
         dialog.Destroy()
         frame.Destroy()
 
