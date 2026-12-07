@@ -21,7 +21,7 @@ class ScreenReaderOutput:
         if not message.strip():
             return False
         system = platform.system()
-        if system == "Windows":
+        if system in {"Windows", "Linux"}:
             return self._speak_prism(message, interrupt)
         if system == "Darwin":
             return self._speak_macos(message, interrupt)

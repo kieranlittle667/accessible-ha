@@ -276,4 +276,6 @@ def credential_store_label() -> str:
         return "Windows Credential Manager"
     if system == "Darwin":
         return "macOS Keychain"
+    if system == "Linux":
+        return "your desktop keyring (Secret Service)"
     return "your operating system credential store"
