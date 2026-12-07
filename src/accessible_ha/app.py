@@ -8,7 +8,9 @@ def main() -> None:
     import sys
 
     from accessible_ha.tls import use_bundled_certificates
-    from accessible_ha.updater import apply_update_from_command_line, cleanup_stale_updaters
+    from accessible_ha.updater import (
+        apply_update_from_command_line, cleanup_stale_updaters, remove_old_versions_in_background,
+    )
 
     from accessible_ha.linux import restore_library_path
 
@@ -53,6 +55,7 @@ def main() -> None:
     if not args.demo:
         wx.CallAfter(frame.restore_saved_connection)
         wx.CallAfter(frame.start_automatic_update_checks)
+        wx.CallAfter(remove_old_versions_in_background)
     app.MainLoop()
 
 
