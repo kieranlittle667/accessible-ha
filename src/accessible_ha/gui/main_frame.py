@@ -1519,7 +1519,12 @@ class MainFrame(wx.Frame):
             if manual:
                 wx.MessageBox(message, "Check for updates", wx.OK | wx.ICON_INFORMATION, self)
             return
-        self._show_update_available(release, releases or [])
+        # A scheduled check must not open a second window over this one.
+        self.update_check_in_progress = True
+        try:
+            self._show_update_available(release, releases or [])
+        finally:
+            self.update_check_in_progress = False
 
     def _show_update_available(self, release, releases) -> None:
         from accessible_ha.gui.updates import UpdateAvailableDialog
@@ -1550,7 +1555,9 @@ class MainFrame(wx.Frame):
             return
         try:
             from accessible_ha.gui.network_task import run_network_task
-            if not run_network_task(self, lambda: start_self_update(release), "Verifying the signed update and preparing the updater..."):
+            if not run_network_task(self, lambda: start_self_update(release),
+                                    "Verifying the signed update and preparing the updater...",
+                                    "Updating accessible-ha"):
                 raise RuntimeError("Automatic installation is available only in the packaged Windows or macOS app.")
         except Exception as error:
             wx.MessageBox(str(error), "Could not start updater", wx.OK | wx.ICON_ERROR, self)
