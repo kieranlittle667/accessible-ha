@@ -54,6 +54,7 @@ class LiveEntityController:
         entity.area = self._areas.get(entity_id, previous.area if previous else "Unassigned")
         if previous is not None:
             entity.favorite = previous.favorite
+            entity.hidden, entity.category = previous.hidden, previous.category
         return self.entities.upsert(entity)
 
     def cached_entities(self) -> EntityCollection:

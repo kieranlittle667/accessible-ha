@@ -109,15 +109,11 @@ class HomeAssistantRestClient:
 
     def entity_areas(self) -> dict[str, str]:
         """Resolve explicit entity areas first, then inherited device areas."""
-        from accessible_ha.homeassistant.websocket_client import HomeAssistantWebSocketClient
-
-        areas, devices, entities = HomeAssistantWebSocketClient(
-            self.connection, self._access_token
-        ).commands([
+        areas, devices, entities = self._over_websocket(lambda socket: socket.commands([
             {"id": 1, "type": "config/area_registry/list"},
             {"id": 2, "type": "config/device_registry/list"},
             {"id": 3, "type": "config/entity_registry/list"},
-        ])
+        ]))
         if not all(isinstance(rows, list) for rows in (areas, devices, entities)):
             raise HomeAssistantRequestError("Home Assistant returned invalid area registries.")
         area_names = {row["area_id"]: row["name"] for row in areas
@@ -146,12 +142,10 @@ class HomeAssistantRestClient:
 
     def target_registries(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
         """(areas, devices) as (id, name) pairs, for choosing an action's target."""
-        from accessible_ha.homeassistant.websocket_client import HomeAssistantWebSocketClient
-
-        areas, devices = HomeAssistantWebSocketClient(self.connection, self._access_token).commands([
+        areas, devices = self._over_websocket(lambda socket: socket.commands([
             {"id": 1, "type": "config/area_registry/list"},
             {"id": 2, "type": "config/device_registry/list"},
-        ])
+        ]))
         if not isinstance(areas, list) or not isinstance(devices, list):
             raise HomeAssistantRequestError("Home Assistant returned invalid registries.")
         area_pairs = [(row["area_id"], row["name"]) for row in areas
@@ -338,9 +332,34 @@ class HomeAssistantRestClient:
         return opener.open(request, timeout=30)
 
     def websocket_command(self, command: dict[str, object]) -> object:
-        from accessible_ha.homeassistant.websocket_client import HomeAssistantWebSocketClient
+        return self._over_websocket(lambda socket: socket.command(command))
 
-        return HomeAssistantWebSocketClient(self.connection, self._access_token).command(command)
+    @property
+    def token_renewer(self) -> Callable[[], None] | None:
+        """Fetches a new access token, for browser sign-ins; None for a pasted token."""
+        return None if self._token_refresher is None else self._renew_token
+
+    def _renew_token(self) -> None:
+        self._access_token = self._token_refresher()
+
+    def _over_websocket(self, run):
+        from accessible_ha.homeassistant.websocket_client import (
+            HomeAssistantWebSocketClient, WebSocketTokenRejected,
+        )
+
+        try:
+            return run(HomeAssistantWebSocketClient(self.connection, self._access_token))
+        except WebSocketTokenRejected:
+            if self._token_refresher is None:
+                raise
+            try:
+                self._renew_token()
+            except Exception as error:
+                raise HomeAssistantRequestError(
+                    "Your Home Assistant sign-in expired and could not be renewed. "
+                    "Please sign in again."
+                ) from error
+            return run(HomeAssistantWebSocketClient(self.connection, self._access_token))
 
     def render_template(self, template: str) -> str:
         """Render a Jinja template on the server (Developer Tools > Template)."""

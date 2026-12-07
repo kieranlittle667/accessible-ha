@@ -136,3 +136,23 @@ def test_websocket_wire_limit_allows_a_normal_message(monkeypatch):
     wire = io.BytesIO(websocket.ABNF.create_frame('{"type":"auth_required"}', websocket.ABNF.OPCODE_TEXT).format())
     monkeypatch.setattr(websocket.WebSocket, "_recv", lambda self, size: wire.read(size))
     assert json.loads(_BoundedWebSocket().recv()) == {"type": "auth_required"}
+
+
+def test_websocket_commands_renew_an_expired_sign_in() -> None:
+    from unittest.mock import patch
+
+    from accessible_ha.homeassistant.rest_client import HomeAssistantRestClient
+    from accessible_ha.homeassistant.websocket_client import WebSocketTokenRejected
+
+    client = HomeAssistantRestClient(ConnectionSettings.create("https://ha.example"), "old", lambda: "new")
+    used = []
+
+    def command(socket, _command):
+        used.append(socket._access_token)
+        if socket._access_token == "old":
+            raise WebSocketTokenRejected("expired")
+        return "done"
+
+    with patch.object(HomeAssistantWebSocketClient, "command", command):
+        assert client.websocket_command({"id": 1, "type": "ping"}) == "done"
+    assert used == ["old", "new"]

@@ -99,6 +99,31 @@ class SubscriptionTests(unittest.TestCase):
         sub.run()  # returns instead of looping
         self.assertEqual(statuses, [(False, "Home Assistant rejected the token for live updates.")])
 
+    def test_expired_sign_in_is_renewed_once_then_reconnects(self) -> None:
+        sockets = [ScriptedSocket([{"type": "auth_required"}, {"type": "auth_invalid"}]), ScriptedSocket(HANDSHAKE)]
+        token, statuses = ["old"], []
+        second = sockets[1]
+        sub = LiveStateSubscription(
+            SETTINGS, lambda: token[0], lambda *a: None, lambda c, m: statuses.append(c),
+            connect=lambda *a, **k: sockets.pop(0), ping_seconds=0.01, max_backoff=0.01,
+            renew_token=lambda: token.__setitem__(0, "new"),
+        )
+        sub._stop_requested.wait = lambda delay: not sockets
+        sub.run()
+        self.assertEqual(second.sent[0]["access_token"], "new")
+        self.assertEqual(statuses, [True, False])
+
+    def test_a_good_connection_resets_the_wait_before_retrying(self) -> None:
+        sockets = [ScriptedSocket([ConnectionResetError()]) for _ in range(3)] + [ScriptedSocket(HANDSHAKE)]
+        waits = []
+        sub = LiveStateSubscription(
+            SETTINGS, lambda: "t", lambda *a: None, lambda *a: None,
+            connect=lambda *a, **k: sockets.pop(0), ping_seconds=0.01, max_backoff=60,
+        )
+        sub._stop_requested.wait = lambda delay: waits.append(delay) or not sockets
+        sub.run()
+        self.assertEqual(waits, [2.0, 4.0, 8.0, 2.0])
+
     def test_refused_subscription_and_stop(self) -> None:
         sub, _socket, _events, _ = _run([*HANDSHAKE[:2], {"id": 1, "type": "result", "success": False}])
         with self.assertRaisesRegex(RuntimeError, "refused"):
@@ -143,6 +168,14 @@ class ApplyStateChangeTests(unittest.TestCase):
         self.assertFalse(controller.apply_state_change("light.nothing", None))
         self.assertFalse(controller.apply_state_change("bad", {"entity_id": "bad", "state": "on"}))
 
+    def test_hidden_and_diagnostic_entities_stay_so_after_a_change(self) -> None:
+        controller = self._controller()
+        entity = controller.entities.get("light.a")
+        entity.hidden, entity.category = True, "diagnostic"
+        controller.apply_state_change("light.a", {"entity_id": "light.a", "state": "on", "attributes": {}})
+        updated = controller.entities.get("light.a")
+        self.assertEqual((updated.hidden, updated.category), (True, "diagnostic"))
+
     def test_collection_positions_survive_removal(self) -> None:
         collection = EntityCollection([Entity("a.1", "1", "x"), Entity("a.2", "2", "x"), Entity("a.3", "3", "x")])
         collection.remove("a.1")
@@ -172,6 +205,15 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(later.call_count, 1)  # burst coalesced into one redraw
         frame._flush_live_changes()
         self.assertEqual(frame.item_list.GetString(0), "Lamp, off")
+
+    def test_favourites_survive_a_change_pushed_after_a_background_refresh(self) -> None:
+        frame, controller = self._frame()
+        frame.favourite_entity_ids = {"light.a"}
+        frame._apply_favourites()
+        controller.refresh()  # Replaces every entity, as the background thread does.
+        with patch("accessible_ha.gui.main_frame.wx.CallLater"):
+            frame._on_live_event(controller, "lock.door", {"entity_id": "lock.door", "state": "locked", "attributes": {}})
+        self.assertEqual([e.entity_id for e in frame.entity_collection.favorites()], ["light.a"])
 
     def test_new_domain_adds_a_view(self) -> None:
         frame, controller = self._frame()
