@@ -16,8 +16,7 @@ runs:
     - name: Read the wxPython pin
       id: wx
       shell: bash
-      run: echo "pin=$(grep -E '^wxPython==' requirements-release.txt | cut -d= -f3 | tr -d '
-')" >> "$GITHUB_OUTPUT"
+      run: echo "pin=$(grep -E '^wxPython==' requirements-release.txt | cut -d= -f3 | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
 
     - name: Restore the wxPython wheel
       id: wheel-cache
