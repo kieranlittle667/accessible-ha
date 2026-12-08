@@ -5,6 +5,8 @@ from __future__ import annotations
 
 def main() -> None:
     import argparse
+    import os
+    from pathlib import Path
     import sys
 
     from accessible_ha.tls import use_bundled_certificates
@@ -30,6 +32,10 @@ def main() -> None:
     if apply_update_from_command_line(sys.argv[1:]):
         return
     cleanup_stale_updaters()
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        # Programs the app starts, such as a web browser, share its working folder.
+        # Leaving that as the app folder would stop an update from replacing it.
+        os.chdir(Path.home())
 
     import wx
 

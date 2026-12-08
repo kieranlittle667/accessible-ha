@@ -194,6 +194,7 @@ def test_atomic_swap_failure_restores_old_app_and_settings(tmp_path, signed_mani
             raise PermissionError("simulated locked target")
         return rename(path, destination)
     monkeypatch.setattr(Path, "rename", fail_swap)
+    monkeypatch.setattr(updater, "FOLDER_WAIT_SECONDS", 0)
     with patch.object(updater, "urlopen", return_value=data), pytest.raises(PermissionError):
         updater._apply_downloaded_update(signed_manifest(content), target, tmp_path)
     assert (target / "accessible-ha.exe").read_bytes() == b"old"

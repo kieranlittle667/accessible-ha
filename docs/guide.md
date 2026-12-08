@@ -218,6 +218,8 @@ On Windows and Mac, the previous version is deleted once the new one has started
 
 Packaged versions from 0.2.3 require signed update metadata and matching package hashes. If using an older version, manually install a current trusted release rather than relying on its old updater.
 
+On Windows, close any other copy of accessible-ha, and any File Explorer or terminal window open in the app folder, before updating. If another program is using the folder, the update isn't installed and your current version opens again.
+
 On Mac, install the app in Applications or your own Applications folder before updating; do not update a translocated copy or one on a disk image. See [Mac updater notes](MACOS_UPDATER.md) if an update fails.
 
 ## Troubleshooting and reporting problems

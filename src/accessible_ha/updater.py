@@ -35,6 +35,7 @@ APP_NAME = "accessible-ha"
 LEGACY_APP_NAME = "Accessible Home Assistant"
 USER_AGENT = f"{APP_NAME}/{__version__} updater"
 PRESERVED_NAMES = frozenset({"Backups", "Config", "Logs", "Settings"})
+FOLDER_WAIT_SECONDS = 30
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,10 +340,7 @@ def apply_update_from_command_line(arguments: list[str]) -> bool:
         _write_update_log(target, f"Preparing authenticated update {update.tag}.")
         _apply_downloaded_update(manifest, target, helper_root, wait_pid=pid)
         _write_update_log(target, "Update applied. Restarting accessible-ha.")
-        if platform.system() == "Darwin":
-            macos_update.restart(target)
-        else:
-            subprocess.Popen([str(target / "accessible-ha.exe")], cwd=target, close_fds=True)
+        _start_app(target)
         (helper_root / "completed").touch()
     except Exception as error:
         if target is not None:
@@ -354,7 +352,40 @@ def apply_update_from_command_line(arguments: list[str]) -> bool:
                 _show_updater_error(str(error))
         else:
             _show_updater_error(str(error))
+        if helper_ready:
+            _reopen_after_failure(target, pid)
     return True
+
+
+def _start_app(target: Path) -> None:
+    if platform.system() == "Darwin":
+        macos_update.restart(target)
+    else:
+        # Not from the app folder: Windows can't rename a folder that a program is working in.
+        subprocess.Popen([str(target / "accessible-ha.exe")], cwd=Path.home(), close_fds=True)
+
+
+def _reopen_after_failure(target: Path, pid: int) -> None:
+    """The app closed for the update, so open the copy that is still installed."""
+    try:
+        _wait_for_process_exit(pid, 0)  # Raises if it never closed.
+        _validate_installation(target)
+        _start_app(target)
+    except Exception as error:
+        _write_update_log(target, f"Could not reopen accessible-ha: {error}")
+
+
+def _move_folder(source: Path, destination: Path) -> None:
+    """Rename a folder, waiting a while if another program still has it open."""
+    deadline = time.monotonic() + FOLDER_WAIT_SECONDS
+    while True:
+        try:
+            source.rename(destination)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.5)
 
 
 def _apply_downloaded_update(
@@ -406,11 +437,18 @@ def _apply_downloaded_update(
     verify_manifest(manifest)
     _validate_installation(target)
     _restore_preserved_items(target, replacement)
-    target.rename(backup)
     try:
-        replacement.rename(target)
+        _move_folder(target, backup)
+    except PermissionError as error:
+        raise RuntimeError(
+            "Another program is using the app folder, so the update was not installed. Close any "
+            "other copy of accessible-ha, and any File Explorer or terminal window open in that "
+            f"folder, then check for updates again.\n\n{error}"
+        ) from error
+    try:
+        _move_folder(replacement, target)
     except Exception:
-        backup.rename(target)
+        _move_folder(backup, target)
         raise
 
 

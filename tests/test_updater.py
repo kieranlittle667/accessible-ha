@@ -5,6 +5,7 @@ from zipfile import ZipFile
 
 import pytest
 
+from accessible_ha import updater
 from accessible_ha.updater import (
     _apply_downloaded_update,
     Release,
@@ -158,4 +159,51 @@ def test_updater_command_waits_applies_and_restarts(tmp_path: Path, signed_manif
         handled = apply_update_from_command_line(["--apply-update"])
     assert handled
     apply.assert_called_once_with(manifest, target.resolve(), helper.resolve(), wait_pid=42)
-    popen.assert_called_once_with([str(restart.resolve())], cwd=target.resolve(), close_fds=True)
+    popen.assert_called_once_with([str(restart.resolve())], cwd=Path.home(), close_fds=True)
+
+
+def test_swap_waits_for_a_folder_that_is_briefly_in_use(tmp_path: Path, monkeypatch) -> None:
+    source, destination = tmp_path / "app", tmp_path / "previous"
+    source.mkdir()
+    rename = Path.rename
+    attempts = []
+
+    def busy_twice(path, new_path):
+        attempts.append(path)
+        if len(attempts) < 3:
+            raise PermissionError("in use")
+        return rename(path, new_path)
+
+    monkeypatch.setattr(Path, "rename", busy_twice)
+    monkeypatch.setattr("accessible_ha.updater.time.sleep", lambda _seconds: None)
+    updater._move_folder(source, destination)
+    assert destination.is_dir() and len(attempts) == 3
+
+
+@pytest.mark.parametrize("still_running", [False, True])
+def test_failed_update_reopens_the_app_only_once_it_has_closed(
+    tmp_path: Path, signed_manifest, monkeypatch, still_running
+) -> None:
+    import json
+    import sys
+    target = tmp_path / "installed"
+    target.mkdir()
+    (target / "accessible-ha.exe").touch()
+    helper = tmp_path / "AccessibleHAUpdater-test"
+    (helper / "app").mkdir(parents=True)
+    (helper / "accessible-ha-update.json").write_bytes(signed_manifest())
+    (helper / "request.json").write_text(json.dumps({"target": str(target), "pid": 42, "tag": "v99.0.0"}))
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    with (
+        patch("accessible_ha.updater.installation_root", return_value=helper / "app"),
+        patch("accessible_ha.updater._helper_parent", return_value=tmp_path),
+        patch("accessible_ha.updater._apply_downloaded_update", side_effect=RuntimeError("folder in use")),
+        patch("accessible_ha.updater._wait_for_process_exit",
+              side_effect=TimeoutError if still_running else None),
+        patch("accessible_ha.updater._write_update_log"),
+        patch("accessible_ha.updater._show_updater_error") as show,
+        patch("accessible_ha.updater.subprocess.Popen") as popen,
+    ):
+        apply_update_from_command_line(["--apply-update"])
+    show.assert_called_once_with("folder in use")
+    assert popen.call_count == (0 if still_running else 1)
