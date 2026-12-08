@@ -19,6 +19,7 @@ another address or an unencrypted endpoint. Enter the direct HA base address.
 | Activity | `GET /api/logbook[/timestamp]` | Ten-second polling of the selected view; newest-first incremental cache capped at 2,000 entries |
 | Action descriptions | `get_services` | Native action/target/field selection |
 | Action response data | Service POST with `?return_response` | Requested when service metadata advertises response support; selectable JSON result |
+| Event list | `GET /api/events` | Event types with listeners, shown in the Events tool |
 | States and events | `POST /api/states/{entity_id}`, `POST /api/events/{event_type}` | Explicit developer operations |
 | Dashboards | `lovelace/dashboards/list`, `lovelace/config`, `lovelace/config/save` | Adds implicit Overview when missing; YAML entries read-only |
 | Scripts | `config/entity_registry/get`, UI config REST endpoints | Registry `unique_id` identifies the configuration even after an entity rename |

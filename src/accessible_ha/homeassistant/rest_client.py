@@ -286,6 +286,20 @@ class HomeAssistantRestClient:
             data or {},
         )
 
+    def event_types(self) -> list[tuple[str, int]]:
+        """Event types something is listening for, with each one's listener count."""
+        data = self._request("GET", "/api/events")
+        if not isinstance(data, list):
+            raise HomeAssistantRequestError("Home Assistant returned an invalid event list.")
+        events = []
+        for item in data:
+            name = item.get("event") if isinstance(item, dict) else None
+            # "*" stands for listeners to every event; it cannot be fired.
+            if isinstance(name, str) and name and name != "*":
+                count = item.get("listener_count")
+                events.append((name, count if isinstance(count, int) else 0))
+        return sorted(events, key=lambda entry: entry[0].casefold())
+
     def fire_event(self, event_type: str, data: dict[str, object] | None = None) -> object:
         return self._request(
             "POST", f"/api/events/{quote(event_type, safe='')}", data or {}

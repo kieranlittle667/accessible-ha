@@ -9,6 +9,7 @@ from accessible_ha.gui.developer import (
     RepresentedStateEditorDialog,
     StatesDialog,
 )
+from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError
 from tests.wx_test_app import get_wx_app
 from accessible_ha.models import Entity
 
@@ -88,6 +89,7 @@ class DeveloperToolsTests(unittest.TestCase):
     def test_event_runner_posts_event_json(self) -> None:
         parent = wx.Frame(None)
         client = Mock()
+        client.event_types.return_value = []
         dialog = EventRunnerDialog(parent, client)
         dialog.event_type.SetValue("desktop_test")
         dialog.data.SetValue('{"value": 1}')
@@ -95,6 +97,35 @@ class DeveloperToolsTests(unittest.TestCase):
             dialog.on_fire(None)
         client.fire_event.assert_called_once_with("desktop_test", {"value": 1})
         end_modal.assert_called_once_with(wx.ID_OK)
+        dialog.Destroy()
+        parent.Destroy()
+
+    def test_event_runner_lists_events_and_fills_the_chosen_type(self) -> None:
+        parent = wx.Frame(None)
+        client = Mock()
+        client.event_types.return_value = [("call_service", 1), ("state_changed", 12)]
+        dialog = EventRunnerDialog(parent, client)
+        self.assertEqual(dialog.event_list.GetString(0), "call_service, 1 listener")
+        self.assertEqual(dialog.event_list.GetString(1), "state_changed, 12 listeners")
+        self.assertEqual(dialog.event_type.GetValue(), "call_service")
+        dialog.event_list.SetSelection(1)
+        dialog.on_event_change(None)
+        self.assertEqual(dialog.event_type.GetValue(), "state_changed")
+        client.fire_event.assert_not_called()
+        dialog.Destroy()
+        parent.Destroy()
+
+    def test_event_runner_still_accepts_a_typed_event_if_the_list_fails(self) -> None:
+        parent = wx.Frame(None)
+        client = Mock()
+        client.event_types.side_effect = HomeAssistantRequestError("No access.")
+        dialog = EventRunnerDialog(parent, client)
+        self.assertEqual(dialog.event_list.GetCount(), 0)
+        self.assertEqual(dialog.status.GetLabel(), "No access.")
+        dialog.event_type.SetValue("desktop_test")
+        with patch.object(dialog, "EndModal"):
+            dialog.on_fire(None)
+        client.fire_event.assert_called_once_with("desktop_test", {})
         dialog.Destroy()
         parent.Destroy()
 

@@ -388,10 +388,15 @@ class RepresentedStateEditorDialog(AccessibleDialog):
 
 class EventRunnerDialog(AccessibleDialog):
     def __init__(self, parent: wx.Window, client: HomeAssistantRestClient) -> None:
-        super().__init__(parent, title="Fire Home Assistant Event", size=(650, 500))
+        super().__init__(parent, title="Fire Home Assistant Event", size=(650, 620))
         self.client = client
+        self.events: list[tuple[str, int]] = []
         sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(wx.StaticText(self, label="&Event type:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        sizer.Add(wx.StaticText(self, label="&Events:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        self.event_list = wx.ListBox(self, style=wx.LB_SINGLE)
+        self.event_list.SetName("Available events")
+        sizer.Add(self.event_list, 1, wx.ALL | wx.EXPAND, 10)
+        sizer.Add(wx.StaticText(self, label="Event &type:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
         self.event_type = wx.TextCtrl(self)
         self.event_type.SetName("Event type")
         sizer.Add(self.event_type, 0, wx.ALL | wx.EXPAND, 10)
@@ -401,8 +406,30 @@ class EventRunnerDialog(AccessibleDialog):
         sizer.Add(self.data, 1, wx.ALL | wx.EXPAND, 10)
         self.status = wx.StaticText(self, label="")
         sizer.Add(self.status, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM | wx.EXPAND, 10)
-        self.finish_layout(sizer, self.event_type)
+        self.finish_layout(sizer, self.event_list)
+        self.event_list.Bind(wx.EVT_LISTBOX, self.on_event_change)
         self.Bind(wx.EVT_BUTTON, self.on_fire, id=wx.ID_OK)
+        self.load_events()
+
+    def load_events(self) -> None:
+        try:
+            self.events = run_network_task(self, self.client.event_types, "Loading events...")
+        except HomeAssistantRequestError as error:
+            self.status.SetLabel(str(error))
+            self.event_type.SetFocus()  # An event type can still be typed.
+            return
+        self.event_list.Set([
+            f"{name}, {count} {'listener' if count == 1 else 'listeners'}"
+            for name, count in self.events
+        ])
+        if self.events:
+            self.event_list.SetSelection(0)
+            self.on_event_change(None)
+
+    def on_event_change(self, _event: wx.CommandEvent | None) -> None:
+        index = self.event_list.GetSelection()
+        if 0 <= index < len(self.events):
+            self.event_type.SetValue(self.events[index][0])
 
     def on_fire(self, _event: wx.CommandEvent) -> None:
         event_type = self.event_type.GetValue().strip()

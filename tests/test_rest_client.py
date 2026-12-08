@@ -132,6 +132,14 @@ class RestClientTests(unittest.TestCase):
             ("POST", "/api/events/accessible_test", {"source": "desktop"}),
         )
 
+    def test_event_types_are_sorted_and_leave_out_the_catch_all(self) -> None:
+        client = HomeAssistantRestClient(ConnectionSettings.create("https://ha.example"), "token")
+        rows = [{"event": "state_changed", "listener_count": 3}, {"event": "*", "listener_count": 1},
+                {"event": "call_service", "listener_count": 1}, "junk"]
+        with patch.object(client, "_request", return_value=rows) as request:
+            self.assertEqual(client.event_types(), [("call_service", 1), ("state_changed", 3)])
+        request.assert_called_once_with("GET", "/api/events")
+
     def test_ui_configuration_route_can_load_and_save_automation_json(self) -> None:
         client = HomeAssistantRestClient(ConnectionSettings.create("https://ha.example"), "token")
         with patch.object(client, "_request", return_value={}) as request:
