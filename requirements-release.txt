@@ -1,4 +1,4 @@
-# Constrained runtime, build and audit dependencies; updated for release 0.4.3.
+# Constrained runtime, build and audit dependencies; updated for release 0.4.4.
 # Install with: python -m pip install -c requirements-release.txt -e ".[dev]"
 keyring==25.7.0
 pyobjc-framework-Cocoa==13.1; sys_platform == "darwin"
