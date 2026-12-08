@@ -33,8 +33,8 @@ def main() -> None:
         return
     cleanup_stale_updaters()
     if sys.platform == "win32" and getattr(sys, "frozen", False):
-        # Programs the app starts, such as a web browser, share its working folder.
-        # Leaving that as the app folder would stop an update from replacing it.
+        # Programs the app starts, such as a web browser, share its working folder,
+        # and would keep the app folder from being moved or deleted.
         os.chdir(Path.home())
 
     import wx

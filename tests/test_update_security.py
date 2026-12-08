@@ -190,12 +190,12 @@ def test_atomic_swap_failure_restores_old_app_and_settings(tmp_path, signed_mani
     data.geturl = lambda: updater.PROJECT_URL
     rename = Path.rename
     def fail_swap(path, destination):
-        if path.name == "new":
+        if "new" in path.parts:
             raise PermissionError("simulated locked target")
         return rename(path, destination)
     monkeypatch.setattr(Path, "rename", fail_swap)
-    monkeypatch.setattr(updater, "FOLDER_WAIT_SECONDS", 0)
-    with patch.object(updater, "urlopen", return_value=data), pytest.raises(PermissionError):
+    monkeypatch.setattr(updater, "FILE_WAIT_SECONDS", 0)
+    with patch.object(updater, "urlopen", return_value=data), pytest.raises(RuntimeError, match="in use"):
         updater._apply_downloaded_update(signed_manifest(content), target, tmp_path)
     assert (target / "accessible-ha.exe").read_bytes() == b"old"
     assert (target / "Settings/user.txt").read_bytes() == b"preferences"

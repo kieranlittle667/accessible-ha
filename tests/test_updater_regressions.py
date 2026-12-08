@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from accessible_ha.updater import _apply_downloaded_update, _restore_preserved_items, _wait_for_process_exit
+from accessible_ha.updater import _apply_downloaded_update, _wait_for_process_exit
 
 
 @pytest.mark.skipif(platform.system() != "Windows", reason="Windows process handles")
@@ -22,16 +22,6 @@ def test_posix_wait_does_not_treat_permission_failure_as_exit():
          patch("accessible_ha.updater.os.kill", side_effect=PermissionError("denied")):
         with pytest.raises(PermissionError):
             _wait_for_process_exit(123)
-
-
-def test_preserved_user_data_overrides_shipped_defaults_and_stays_in_backup(tmp_path: Path):
-    backup, target = tmp_path / "backup", tmp_path / "target"
-    for root, contents in ((backup, "user settings"), (target, "defaults")):
-        (root / "Config").mkdir(parents=True)
-        (root / "Config" / "settings.json").write_text(contents)
-    _restore_preserved_items(backup, target)
-    assert (target / "Config" / "settings.json").read_text() == "user settings"
-    assert (backup / "Config" / "settings.json").read_text() == "user settings"
 
 
 def test_update_rejects_unencrypted_download_before_network_or_file_changes(tmp_path: Path):

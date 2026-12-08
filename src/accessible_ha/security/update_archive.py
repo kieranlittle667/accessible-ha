@@ -74,12 +74,3 @@ def validate_archive(archive: ZipFile, destination: Path, *, allow_symlinks: boo
                 resolved.append(part)
         if not resolved or resolved[0] != name.split("/")[0] or not resolved[0].endswith(".app"):
             raise ValueError("The update ZIP contains an unsafe symbolic link.")
-
-
-def reject_tree_links(root: Path) -> None:
-    """Portable user-data copying must not follow junctions or symbolic links."""
-    if root.is_symlink() or root.is_junction():
-        raise ValueError("Linked update or settings directories are not supported.")
-    if root.is_dir():
-        for child in root.iterdir():
-            reject_tree_links(child)
