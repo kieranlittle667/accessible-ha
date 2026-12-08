@@ -5,6 +5,7 @@ from zipfile import ZipFile
 
 import pytest
 
+from accessible_ha import updater
 from accessible_ha.updater import (
     _apply_downloaded_update,
     Release,
@@ -158,4 +159,100 @@ def test_updater_command_waits_applies_and_restarts(tmp_path: Path, signed_manif
         handled = apply_update_from_command_line(["--apply-update"])
     assert handled
     apply.assert_called_once_with(manifest, target.resolve(), helper.resolve(), wait_pid=42)
-    popen.assert_called_once_with([str(restart.resolve())], cwd=target.resolve(), close_fds=True)
+    popen.assert_called_once_with([str(restart.resolve())], cwd=Path.home(), close_fds=True)
+
+
+def _installation(tmp_path: Path) -> tuple[Path, Path, Path]:
+    target = tmp_path / "app"
+    replacement, backup = tmp_path / "update" / "new", tmp_path / "update" / "previous"
+    for root, files in (
+        (target, {"accessible-ha.exe": "old", "_internal/old-1.0/METADATA": "old",
+                  "_internal/library.dll": "old", "Settings/user.txt": "mine"}),
+        (replacement, {"accessible-ha.exe": "new", "_internal/library.dll": "new",
+                       "Settings/user.txt": "default"}),
+    ):
+        for name, content in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(content)
+    return target, replacement, backup
+
+
+def test_files_are_replaced_without_renaming_the_app_folder(tmp_path: Path, monkeypatch) -> None:
+    target, replacement, backup = _installation(tmp_path)
+    rename = Path.rename
+
+    def folder_is_open_elsewhere(path, destination):
+        assert path != target and not path.is_dir()
+        return rename(path, destination)
+
+    monkeypatch.setattr(Path, "rename", folder_is_open_elsewhere)
+    updater._replace_installed_files(target, replacement, backup)
+    assert (target / "accessible-ha.exe").read_text() == "new"
+    assert (target / "_internal/library.dll").read_text() == "new"
+    assert not (target / "_internal/old-1.0").exists()
+    assert (target / "Settings/user.txt").read_text() == "mine"
+    assert (backup / "_internal/old-1.0/METADATA").read_text() == "old"
+    assert not replacement.exists()
+
+
+def test_a_file_in_use_leaves_the_old_version_installed(tmp_path: Path, monkeypatch) -> None:
+    target, replacement, backup = _installation(tmp_path)
+    rename = Path.rename
+
+    def new_library_is_locked(path, destination):
+        if path == replacement / "_internal/library.dll":
+            raise PermissionError("in use")
+        return rename(path, destination)
+
+    monkeypatch.setattr(Path, "rename", new_library_is_locked)
+    monkeypatch.setattr(updater, "FILE_WAIT_SECONDS", 0)
+    with pytest.raises(RuntimeError, match="in use"):
+        updater._replace_installed_files(target, replacement, backup)
+    for name in ("accessible-ha.exe", "_internal/library.dll", "_internal/old-1.0/METADATA"):
+        assert (target / name).read_text() == "old"
+    assert not (tmp_path / "update").exists()
+
+
+def test_a_second_running_copy_stops_the_update(tmp_path: Path, monkeypatch) -> None:
+    target, replacement, backup = _installation(tmp_path)
+    open_file = Path.open
+
+    def running(path, *args, **kwargs):
+        if path == target / "accessible-ha.exe":
+            raise PermissionError("running")
+        return open_file(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", running)
+    monkeypatch.setattr(updater, "FILE_WAIT_SECONDS", 0)
+    with pytest.raises(RuntimeError, match="Another copy"):
+        updater._replace_installed_files(target, replacement, backup)
+    assert not backup.exists()
+
+
+@pytest.mark.parametrize("still_running", [False, True])
+def test_failed_update_reopens_the_app_only_once_it_has_closed(
+    tmp_path: Path, signed_manifest, monkeypatch, still_running
+) -> None:
+    import json
+    import sys
+    target = tmp_path / "installed"
+    target.mkdir()
+    (target / "accessible-ha.exe").touch()
+    helper = tmp_path / "AccessibleHAUpdater-test"
+    (helper / "app").mkdir(parents=True)
+    (helper / "accessible-ha-update.json").write_bytes(signed_manifest())
+    (helper / "request.json").write_text(json.dumps({"target": str(target), "pid": 42, "tag": "v99.0.0"}))
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    with (
+        patch("accessible_ha.updater.installation_root", return_value=helper / "app"),
+        patch("accessible_ha.updater._helper_parent", return_value=tmp_path),
+        patch("accessible_ha.updater._apply_downloaded_update", side_effect=RuntimeError("folder in use")),
+        patch("accessible_ha.updater._wait_for_process_exit",
+              side_effect=TimeoutError if still_running else None),
+        patch("accessible_ha.updater._write_update_log"),
+        patch("accessible_ha.updater._show_updater_error") as show,
+        patch("accessible_ha.updater.subprocess.Popen") as popen,
+    ):
+        apply_update_from_command_line(["--apply-update"])
+    show.assert_called_once_with("folder in use")
+    assert popen.call_count == (0 if still_running else 1)

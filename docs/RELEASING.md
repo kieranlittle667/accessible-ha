@@ -211,10 +211,11 @@ and writes through links. Mac link targets are resolved virtually before ditto;
 strict native code-signature verification follows extraction.
 
 Replacement is assembled beside the installation on the same volume. Windows
-uses two directory renames and copies `Backups`, `Config`, `Logs` and `Settings`
-with user files overriding defaults; linked/junction data is refused. Its original
-installation remains in `.accessible-ha-update-*/previous`. A Windows power loss
-between those renames or a failed rollback may require manual recovery.
+moves the installed files one at a time into `.accessible-ha-update-*/previous`
+and the new ones into place, so the app folder can stay open in File Explorer.
+`Backups`, `Config`, `Logs` and `Settings` are never moved, and links or junctions
+are moved without being followed. A failure puts the old files back. A Windows
+power loss part way through, or a failed rollback, needs manual recovery.
 
 On macOS, native `ditto` copies preserve symlinks, extended attributes, ACLs and
 quarantine metadata. The copied helper and staged replacement are signature-

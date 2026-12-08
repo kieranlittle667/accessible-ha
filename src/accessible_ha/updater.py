@@ -25,7 +25,7 @@ from accessible_ha import __version__
 from accessible_ha.security.update_manifest import (
     MANIFEST_NAME, MAX_MANIFEST_BYTES, asset_name, architecture, release_url, verify_manifest,
 )
-from accessible_ha.security.update_archive import validate_archive, reject_tree_links
+from accessible_ha.security.update_archive import validate_archive
 from accessible_ha.security import macos_update
 
 
@@ -35,6 +35,7 @@ APP_NAME = "accessible-ha"
 LEGACY_APP_NAME = "Accessible Home Assistant"
 USER_AGENT = f"{APP_NAME}/{__version__} updater"
 PRESERVED_NAMES = frozenset({"Backups", "Config", "Logs", "Settings"})
+FILE_WAIT_SECONDS = 30
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,10 +340,7 @@ def apply_update_from_command_line(arguments: list[str]) -> bool:
         _write_update_log(target, f"Preparing authenticated update {update.tag}.")
         _apply_downloaded_update(manifest, target, helper_root, wait_pid=pid)
         _write_update_log(target, "Update applied. Restarting accessible-ha.")
-        if platform.system() == "Darwin":
-            macos_update.restart(target)
-        else:
-            subprocess.Popen([str(target / "accessible-ha.exe")], cwd=target, close_fds=True)
+        _start_app(target)
         (helper_root / "completed").touch()
     except Exception as error:
         if target is not None:
@@ -354,7 +352,127 @@ def apply_update_from_command_line(arguments: list[str]) -> bool:
                 _show_updater_error(str(error))
         else:
             _show_updater_error(str(error))
+        if helper_ready:
+            _reopen_after_failure(target, pid)
     return True
+
+
+def _start_app(target: Path) -> None:
+    if platform.system() == "Darwin":
+        macos_update.restart(target)
+    else:
+        # Not from the app folder, so the app doesn't keep that folder in use.
+        subprocess.Popen([str(target / "accessible-ha.exe")], cwd=Path.home(), close_fds=True)
+
+
+def _reopen_after_failure(target: Path, pid: int) -> None:
+    """The app closed for the update, so open the copy that is still installed."""
+    try:
+        _wait_for_process_exit(pid, 0)  # Raises if it never closed.
+        _validate_installation(target)
+        _start_app(target)
+    except Exception as error:
+        _write_update_log(target, f"Could not reopen accessible-ha: {error}")
+
+
+def _replace_installed_files(target: Path, replacement: Path, backup: Path) -> None:
+    """Swap the app's files one at a time, leaving the app folder where it is.
+
+    Windows won't rename a folder that File Explorer or a terminal is using, but it
+    will move the files inside it. Preserved folders are never moved.
+    """
+    _wait_until_not_running(target / "accessible-ha.exe")
+    preserved = {name.casefold() for name in PRESERVED_NAMES}
+    moved: list[tuple[Path, Path]] = []
+
+    def move(source: Path, destination: Path) -> None:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        _move_file(source, destination)
+        moved.append((source, destination))
+
+    try:
+        for path in _files_below(target):
+            relative = path.relative_to(target)
+            if relative.parts[0].casefold() not in preserved:
+                move(path, backup / relative)
+        # Folders the new version doesn't have, such as an old library's, go too.
+        _remove_empty_folders(target, keep=preserved)
+        for path in _files_below(replacement):
+            relative = path.relative_to(replacement)
+            destination = target / relative
+            if relative.parts[0].casefold() not in preserved or not os.path.lexists(destination):
+                move(path, destination)
+    except Exception as error:
+        try:
+            for source, destination in reversed(moved):
+                source.parent.mkdir(parents=True, exist_ok=True)
+                _move_file(destination, source)
+        except OSError as rollback_error:
+            raise RuntimeError(
+                f"The update failed and the previous files could not all be put back. They are in "
+                f"{backup}. Install the latest release by hand.\n\n{rollback_error}"
+            ) from error
+        shutil.rmtree(backup.parent, ignore_errors=True)  # Only the unused new version is left.
+        if isinstance(error, PermissionError):
+            raise RuntimeError(
+                "A file in the app folder is in use by another program, so the update was not "
+                f"installed. Close it, then check for updates again.\n\n{error}"
+            ) from error
+        raise
+    # What's left of the new version is empty folders. Only "previous" should remain.
+    shutil.rmtree(replacement, ignore_errors=True)
+
+
+def _files_below(folder: Path) -> list[Path]:
+    """Every file below a folder. A link or junction is listed, never followed."""
+    files: list[Path] = []
+    for entry in list(folder.iterdir()):
+        if entry.is_dir() and not entry.is_symlink() and not entry.is_junction():
+            files.extend(_files_below(entry))
+        else:
+            files.append(entry)
+    return files
+
+
+def _remove_empty_folders(folder: Path, keep: set[str] = frozenset()) -> None:
+    for entry in list(folder.iterdir()):
+        if (entry.name.casefold() in keep or not entry.is_dir()
+                or entry.is_symlink() or entry.is_junction()):
+            continue
+        _remove_empty_folders(entry)
+        try:
+            entry.rmdir()
+        except OSError:
+            pass  # Not empty, or being looked at. An empty folder does no harm.
+
+
+def _move_file(source: Path, destination: Path) -> None:
+    """Rename a file, waiting a while if another program still has it open."""
+    deadline = time.monotonic() + FILE_WAIT_SECONDS
+    while True:
+        try:
+            source.rename(destination)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.5)
+
+
+def _wait_until_not_running(executable: Path) -> None:
+    """Windows lets a running program be moved, so check no other copy is open first."""
+    deadline = time.monotonic() + FILE_WAIT_SECONDS
+    while True:
+        try:
+            with executable.open("r+b"):  # Refused while it is running. Nothing is written.
+                return
+        except PermissionError as error:
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    "Another copy of accessible-ha is open from this folder, so the update was not "
+                    "installed. Close it, then check for updates again."
+                ) from error
+            time.sleep(0.5)
 
 
 def _apply_downloaded_update(
@@ -405,13 +523,7 @@ def _apply_downloaded_update(
     _wait_for_process_exit(wait_pid)
     verify_manifest(manifest)
     _validate_installation(target)
-    _restore_preserved_items(target, replacement)
-    target.rename(backup)
-    try:
-        replacement.rename(target)
-    except Exception:
-        backup.rename(target)
-        raise
+    _replace_installed_files(target, replacement, backup)
 
 
 def _verify_digest(archive: Path, expected_digest: str) -> None:
@@ -470,24 +582,6 @@ def _validate_extracted_symlinks(destination: Path) -> None:
         resolved = path.resolve()
         if resolved != root and root not in resolved.parents:
             raise ValueError("The update ZIP contains an unsafe symbolic link.")
-
-
-def _restore_preserved_items(backup: Path, target: Path) -> None:
-    if not backup.is_dir() or backup.suffix == ".app" or target.suffix == ".app":
-        return
-    for name in PRESERVED_NAMES:
-        old = backup / name
-        new = target / name
-        if not old.exists() and not old.is_symlink():
-            continue
-        reject_tree_links(old)
-        reject_tree_links(new)
-        # Leave the backup intact until every preserved item has been copied so
-        # rollback cannot lose files moved out of the old installation.
-        if old.is_dir():
-            shutil.copytree(old, new, dirs_exist_ok=True)
-        else:
-            shutil.copy2(old, new)
 
 
 def _wait_for_process_exit(pid: int, timeout: float = 30) -> None:
@@ -587,7 +681,7 @@ def remove_old_versions(target: Path | None = None, max_age_seconds: int = 86_40
 
 
 def _holds_replaced_version(folder: Path, names: set[str]) -> bool:
-    if names == {"previous"}:  # Windows only creates this by moving the old app.
+    if names == {"previous"}:  # Windows only leaves this once the old files are out.
         return True
     if names != {"previous.app"}:
         return False
