@@ -108,6 +108,10 @@ They also copy the pinned CPython licence and third-party notices. Update those
 files when changing `.python-version`, and inspect the final archives for native
 dependency notices and any corresponding-source requirements.
 
+Intel Mac builds compile `cryptography` with OpenSSL built in and save the wheel.
+A tag build can only reuse one saved from `main`, and GitHub drops it after seven
+days unused. To save one before releasing, run **CI** by hand on `main`.
+
 GitHub **Release Builds** requires a version-matching tag whose commit is an
 ancestor of `origin/main`. Manual dispatch must select that tag. It tests and
 builds Windows x86_64 on `windows-2025`, Mac arm64 on `macos-15`, and Mac Intel

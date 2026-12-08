@@ -41,9 +41,7 @@ jobs:
 
       - name: Prepare static cryptography on Intel Macs
         if: runner.os == 'macOS' && runner.arch == 'X64'
-        shell: bash
-        run: |
-          OPENSSL_STATIC=1 OPENSSL_DIR="$(brew --prefix openssl@3)" python -m pip install --force-reinstall --no-cache-dir --no-binary cryptography -c requirements-release.txt cryptography
+        uses: ./.github/actions/intel-mac-cryptography
 
       - name: Install package
         run: |
