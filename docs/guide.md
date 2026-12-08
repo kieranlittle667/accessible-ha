@@ -171,7 +171,7 @@ Open Administration > Developer tools. Select a tool and choose **Open selected 
 
 - **States:** filter entities and inspect their state and attributes. Setting a represented state does not necessarily operate the physical device.
 - **Actions:** choose an action and its target entity, area or device, supply required fields and optional additional JSON data. Supported responses can be displayed.
-- **Events:** enter an event type and JSON data to fire an event.
+- **Events:** choose an event from the list, or type your own in **Event type**, add any JSON data and press OK to fire it. The list shows the events something is listening for and how many listeners each has.
 - **Templates:** enter a Home Assistant template, choose Render and read the result.
 
 Use a test instance for unfamiliar or potentially disruptive actions.
