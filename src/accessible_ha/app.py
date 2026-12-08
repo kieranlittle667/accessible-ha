@@ -21,7 +21,9 @@ def main() -> None:
     if sys.argv[1:] == ["--check-tls"]:
         # Used by the packaging smoke test: one verified HTTPS request, then exit.
         from urllib.error import HTTPError
-        from urllib.request import Request, urlopen
+        from urllib.request import Request
+
+        from accessible_ha.updater import urlopen  # the same connection an update check uses
 
         try:
             with urlopen(Request("https://api.github.com/", headers={"User-Agent": "accessible-ha"}), timeout=30) as reply:
