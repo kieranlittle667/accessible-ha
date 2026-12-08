@@ -9,15 +9,18 @@ def main() -> None:
     from pathlib import Path
     import sys
 
+    from accessible_ha.linux import restore_library_path
     from accessible_ha.tls import use_bundled_certificates
+
+    # This must come first. Modules that make HTTPS requests, such as the updater, set up
+    # their connection when imported, with whatever certificates are trusted by then.
+    use_bundled_certificates()
+    restore_library_path()
+
     from accessible_ha.updater import (
         apply_update_from_command_line, cleanup_stale_updaters, remove_old_versions_in_background,
     )
 
-    from accessible_ha.linux import restore_library_path
-
-    use_bundled_certificates()
-    restore_library_path()
     if sys.argv[1:] == ["--check-tls"]:
         # Used by the packaging smoke test: one verified HTTPS request, then exit.
         from urllib.error import HTTPError
