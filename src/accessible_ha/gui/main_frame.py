@@ -60,6 +60,8 @@ AUTO_REFRESH_INTERVAL_MS = 10_000
 # While pushed updates are flowing, polling is only a safety net for the selected view.
 LIVE_SAFETY_REFRESH_INTERVAL_MS = 60_000
 LIVE_UPDATE_DEBOUNCE_MS = 300
+# How often a scheduled check looks again for a moment to offer an update.
+UPDATE_OFFER_RETRY_MS = 5_000
 UPDATE_CHECK_FREQUENCY_KEY = "update_check_frequency"
 LAST_UPDATE_CHECK_KEY = "last_update_check_utc"
 UPDATE_CHECK_INTERVALS = {
@@ -124,6 +126,7 @@ class MainFrame(wx.Frame):
         self.auto_refresh_timer = wx.Timer(self)
         self.update_check_timer = wx.Timer(self)
         self.update_check_in_progress = False
+        self.pending_update_offer: wx.CallLater | None = None
         self.auto_refresh_in_progress = False
         self.pending_auto_refresh_view: str | None = None
         self.pending_auto_refresh_manual = False
@@ -1524,12 +1527,31 @@ class MainFrame(wx.Frame):
             if manual:
                 wx.MessageBox(message, "Check for updates", wx.OK | wx.ICON_INFORMATION, self)
             return
+        self._offer_update(release, releases or [], manual)
+
+    def _offer_update(self, release, releases, manual: bool) -> None:
+        self.pending_update_offer = None
+        if self.closing:
+            return
         # A scheduled check must not open a second window over this one.
         self.update_check_in_progress = True
+        if not manual and self._dialog_is_open():
+            # Opening it now would take focus from a dialog that is in use. Wait for it to close.
+            self.pending_update_offer = wx.CallLater(
+                UPDATE_OFFER_RETRY_MS, self._offer_update, release, releases, manual
+            )
+            return
         try:
-            self._show_update_available(release, releases or [])
+            self._show_update_available(release, releases)
         finally:
             self.update_check_in_progress = False
+
+    @staticmethod
+    def _dialog_is_open() -> bool:
+        return any(
+            isinstance(window, wx.Dialog) and window.IsShown() and window.IsModal()
+            for window in wx.GetTopLevelWindows()
+        )
 
     def _show_update_available(self, release, releases) -> None:
         from accessible_ha.gui.updates import UpdateAvailableDialog
@@ -1621,6 +1643,9 @@ class MainFrame(wx.Frame):
         self.closing = True
         self.auto_refresh_timer.Stop()
         self.update_check_timer.Stop()
+        if self.pending_update_offer is not None:
+            self.pending_update_offer.Stop()
+            self.pending_update_offer = None
         self._stop_live_updates()
         if self.global_hotkey_registered:
             self.UnregisterHotKey(self.global_hotkey_id)

@@ -461,6 +461,32 @@ class MainFrameTests(unittest.TestCase):
         self.assertEqual(busy, [False])
         self.assertFalse(frame.update_check_in_progress)
 
+    def test_scheduled_update_waits_until_no_dialog_is_open(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
+        release = Release("v99.0.0", "https://example.test/release", "notes", ())
+        with patch.object(frame, "_dialog_is_open", return_value=True), \
+                patch.object(frame, "_show_update_available") as show:
+            frame._complete_update_check([release], None, False)
+        show.assert_not_called()
+        self.assertTrue(frame.update_check_in_progress)
+        self.assertIsNotNone(frame.pending_update_offer)
+        frame.pending_update_offer.Stop()
+        with patch.object(frame, "_dialog_is_open", return_value=False), \
+                patch.object(frame, "_show_update_available") as show:
+            frame._offer_update(release, [release], False)
+        show.assert_called_once_with(release, [release])
+        self.assertFalse(frame.update_check_in_progress)
+
+    def test_manual_update_check_shows_its_answer_straight_away(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
+        release = Release("v99.0.0", "https://example.test/release", "notes", ())
+        with patch.object(frame, "_dialog_is_open", return_value=True), \
+                patch.object(frame, "_show_update_available") as show:
+            frame._complete_update_check([release], None, True)
+        show.assert_called_once_with(release, [release])
+
     def test_primary_action_executes_first_operating_action_without_dialog(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
         self.addCleanup(self._destroy_frame, frame)
