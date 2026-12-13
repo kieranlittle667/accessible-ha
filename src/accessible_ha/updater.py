@@ -261,10 +261,22 @@ def start_self_update(release: Release) -> bool:
     }), encoding="utf-8")
     environment = macos_update.clean_environment() if platform.system() == "Darwin" else os.environ.copy()
     environment["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
-    process = subprocess.Popen([str(helper_executable), "--apply-update"], cwd=helper_app,
-                               close_fds=True, env=environment)
-    _wait_for_helper_ready(process, helper_root)
+    try:
+        process = subprocess.Popen([str(helper_executable), "--apply-update"], cwd=helper_app,
+                                   close_fds=True, env=environment)
+        _wait_for_helper_ready(process, helper_root)
+    except BaseException:
+        _mark_helper_finished(helper_root)
+        raise
     return True
+
+
+def _mark_helper_finished(helper_root: Path) -> None:
+    """Let a later start delete this copy of the app, whether or not the update worked."""
+    try:
+        (helper_root / "completed").touch()
+    except OSError:
+        pass
 
 
 def _wait_for_helper_ready(process, helper_root: Path, timeout: float = 30) -> None:
@@ -341,7 +353,6 @@ def apply_update_from_command_line(arguments: list[str]) -> bool:
         _apply_downloaded_update(manifest, target, helper_root, wait_pid=pid)
         _write_update_log(target, "Update applied. Restarting accessible-ha.")
         _start_app(target)
-        (helper_root / "completed").touch()
     except Exception as error:
         if target is not None:
             _write_update_log(target, f"ERROR: {error}")
@@ -354,6 +365,8 @@ def apply_update_from_command_line(arguments: list[str]) -> bool:
             _show_updater_error(str(error))
         if helper_ready:
             _reopen_after_failure(target, pid)
+    if helper_root is not None:
+        _mark_helper_finished(helper_root)
     return True
 
 

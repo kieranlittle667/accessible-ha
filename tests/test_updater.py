@@ -160,6 +160,19 @@ def test_updater_command_waits_applies_and_restarts(tmp_path: Path, signed_manif
     assert handled
     apply.assert_called_once_with(manifest, target.resolve(), helper.resolve(), wait_pid=42)
     popen.assert_called_once_with([str(restart.resolve())], cwd=Path.home(), close_fds=True)
+    assert (helper / "completed").is_file()
+
+
+def test_a_helper_that_never_gets_ready_is_marked_for_cleanup(tmp_path: Path) -> None:
+    from accessible_ha.updater import _mark_helper_finished, cleanup_stale_updaters
+    import os
+    helper = tmp_path / "AccessibleHAUpdater-test"
+    helper.mkdir()
+    _mark_helper_finished(helper)
+    os.utime(helper, (0, 0))
+    with patch("accessible_ha.updater._helper_parent", return_value=tmp_path):
+        cleanup_stale_updaters()
+    assert not helper.exists()
 
 
 def _installation(tmp_path: Path) -> tuple[Path, Path, Path]:
@@ -256,3 +269,5 @@ def test_failed_update_reopens_the_app_only_once_it_has_closed(
         apply_update_from_command_line(["--apply-update"])
     show.assert_called_once_with("folder in use")
     assert popen.call_count == (0 if still_running else 1)
+    # A failed helper is still cleaned up by a later start.
+    assert (helper / "completed").is_file()
