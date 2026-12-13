@@ -129,6 +129,21 @@ class DeveloperToolsTests(unittest.TestCase):
         dialog.Destroy()
         parent.Destroy()
 
+    def test_dialog_messages_are_spoken_through_the_main_window(self) -> None:
+        parent = wx.Frame(None)
+        parent.announce_after_focus = Mock()
+        client = Mock()
+        client.event_types.return_value = []
+        dialog = EventRunnerDialog(parent, client)
+        dialog.data.SetValue("[1]")
+        dialog.event_type.SetValue("desktop_test")
+        dialog.on_fire(None)
+        self.assertEqual(dialog.status.GetLabel(), "JSON data must be an object.")
+        parent.announce_after_focus.assert_called_once_with("JSON data must be an object.")
+        client.fire_event.assert_not_called()
+        dialog.Destroy()
+        parent.Destroy()
+
 
 if __name__ == "__main__":
     unittest.main()

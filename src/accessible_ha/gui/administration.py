@@ -16,7 +16,7 @@ from accessible_ha.administration import (
     LiveAdministrationController,
     trace_label,
 )
-from accessible_ha.gui.dialogs import AccessibleDialog
+from accessible_ha.gui.dialogs import AccessibleDialog, show_status
 from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError
 
 
@@ -49,17 +49,17 @@ class ConfigurationEditorDialog(AccessibleDialog):
 
     def _validate(self, _event: wx.CommandEvent) -> None:
         if not self.name.GetValue().strip():
-            self.status.SetLabel("A name is required.")
+            show_status(self.status, "A name is required.")
             self.name.SetFocus()
             return
         try:
             configuration = json.loads(self.configuration.GetValue())
         except json.JSONDecodeError as error:
-            self.status.SetLabel(f"Configuration is invalid: {error.msg}.")
+            show_status(self.status, f"Configuration is invalid: {error.msg}.")
             self.configuration.SetFocus()
             return
         if not isinstance(configuration, dict):
-            self.status.SetLabel("Configuration must be a JSON object.")
+            show_status(self.status, "Configuration must be a JSON object.")
             self.configuration.SetFocus()
             return
         self.EndModal(wx.ID_OK)
@@ -90,11 +90,11 @@ class LiveJsonEditorDialog(AccessibleDialog):
         try:
             configuration = json.loads(self.configuration.GetValue())
         except json.JSONDecodeError as error:
-            self.status.SetLabel(f"Configuration is invalid: {error.msg}.")
+            show_status(self.status, f"Configuration is invalid: {error.msg}.")
             self.configuration.SetFocus()
             return
         if not isinstance(configuration, dict):
-            self.status.SetLabel("Configuration must be a JSON object.")
+            show_status(self.status, "Configuration must be a JSON object.")
             self.configuration.SetFocus()
             return
         self.EndModal(wx.ID_OK)
@@ -144,10 +144,10 @@ class TraceDialog(wx.Dialog):
         try:
             self.details.SetValue(run_network_task(
                 self, lambda: self.controller.trace_text(self.item, run_id), "Loading trace..."))
-            self.status.SetLabel("")
+            show_status(self.status, "")
         except (HomeAssistantRequestError, ValueError) as error:
             self.details.SetValue("")
-            self.status.SetLabel(str(error))
+            show_status(self.status, str(error))
 
 
 class AdministrationDialog(wx.Dialog):
@@ -433,7 +433,8 @@ class LiveAdministrationDialog(wx.Dialog):
         if item is None:
             return
         if not self.controller.can_edit(item):
-            self.status.SetLabel(
+            show_status(
+                self.status,
                 f"{item.name} does not expose configuration that can be edited here."
             )
             return
@@ -546,7 +547,7 @@ class LiveAdministrationDialog(wx.Dialog):
         try:
             run_network_task(self, self.controller.refresh)
             self.refresh_items()
-            self.status.SetLabel("Administration refreshed.")
+            show_status(self.status, "Administration refreshed.")
         except HomeAssistantRequestError as error:
-            self.status.SetLabel(str(error))
+            show_status(self.status, str(error))
         self.list.SetFocus()

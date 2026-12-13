@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import wx
 
+from accessible_ha.gui.dialogs import show_status
 from accessible_ha.gui.network_task import run_network_task
 from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError, HomeAssistantRestClient
 
@@ -43,20 +44,20 @@ class AssistDialog(wx.Dialog):
     def on_send(self, _event: wx.CommandEvent) -> None:
         text = self.entry.GetValue().strip()
         if not text:
-            self.status.SetLabel("Type something to say to Assist.")
+            show_status(self.status, "Type something to say to Assist.")
             self.entry.SetFocus()
             return
         try:
             speech, self.conversation_id = run_network_task(
                 self, lambda: self.client.assist(text, self.conversation_id), "Asking Assist...")
         except HomeAssistantRequestError as error:
-            self.status.SetLabel(str(error))
+            show_status(self.status, str(error))
             self.entry.SetFocus()
             return
         self.transcript.Append(f"You: {text}")
         self.transcript.Append(f"Assist: {speech}")
         self.transcript.SetSelection(self.transcript.GetCount() - 1)
         self.entry.SetValue("")
-        self.status.SetLabel("")
+        show_status(self.status, "")
         self.announce(speech)
         self.entry.SetFocus()

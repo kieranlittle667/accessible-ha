@@ -11,6 +11,24 @@ from accessible_ha.homeassistant.connection import ConnectionSettings, Connectio
 from accessible_ha.models import ActivityEntry, AdjustableControl, Entity
 
 
+def show_status(status: wx.StaticText, message: str) -> None:
+    """Show a dialog's status line and say it.
+
+    Screen readers don't read a label that changes away from the focus, so an
+    error shown only in the status line would go unheard.
+    """
+    status.SetLabel(message)
+    if not message:
+        return
+    window = status.GetParent()
+    while window is not None:
+        announce = getattr(window, "announce_after_focus", None)
+        if callable(announce):
+            announce(message)
+            return
+        window = window.GetParent()
+
+
 def digits_for_step(step: float, maximum: int = 6) -> int:
     """Decimal places needed to show every value reachable with this step.
 
@@ -237,7 +255,7 @@ class ConnectionDialog(AccessibleDialog):
                         ca_file=self.ca_file.GetValue(),
                     )
                 except ConnectionValidationError:
-                    self.status.SetLabel(str(error))
+                    show_status(self.status, str(error))
                     return
                 warning = wx.MessageDialog(
                     self,
@@ -255,9 +273,9 @@ class ConnectionDialog(AccessibleDialog):
                     self.EndModal(wx.ID_OK)
                     return
                 warning.Destroy()
-                self.status.SetLabel("Connection cancelled. Use an HTTPS address when possible.")
+                show_status(self.status, "Connection cancelled. Use an HTTPS address when possible.")
                 return
-            self.status.SetLabel(str(error))
+            show_status(self.status, str(error))
             return
         self.EndModal(wx.ID_OK)
 

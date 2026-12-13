@@ -6,7 +6,7 @@ import json
 
 import wx
 
-from accessible_ha.gui.dialogs import AccessibleDialog
+from accessible_ha.gui.dialogs import AccessibleDialog, show_status
 from accessible_ha.gui.network_task import run_network_task
 from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError, HomeAssistantRestClient
 from accessible_ha.models import Entity
@@ -127,7 +127,7 @@ class ActionRunnerDialog(AccessibleDialog):
             except HomeAssistantRequestError:
                 pass  # Registry access can be restricted; entity targets still work.
         except HomeAssistantRequestError as error:
-            self.status.SetLabel(str(error))
+            show_status(self.status, str(error))
             return
         self.actions = []
         for domain, domain_actions in descriptions.items():
@@ -201,7 +201,7 @@ class ActionRunnerDialog(AccessibleDialog):
     def on_run(self, _event: wx.CommandEvent) -> None:
         selected = self.selected_action()
         if selected is None:
-            self.status.SetLabel("Choose an action.")
+            show_status(self.status, "Choose an action.")
             self.action_list.SetFocus()
             return
         domain, action, details = selected
@@ -238,7 +238,7 @@ class ActionRunnerDialog(AccessibleDialog):
                 run_network_task(self, lambda: self.client.call_developer_action(domain, action, data),
                                  "Running action...")
         except HomeAssistantRequestError as error:
-            self.status.SetLabel(str(error))
+            show_status(self.status, str(error))
             return
         self.EndModal(wx.ID_OK)
 
@@ -304,7 +304,7 @@ class StatesDialog(wx.Dialog):
             self.all_entities = sorted(run_network_task(self, self.client.states),
                                        key=lambda entity: entity.name.casefold())
         except HomeAssistantRequestError as error:
-            self.status.SetLabel(str(error))
+            show_status(self.status, str(error))
             return
         self.apply_filter()
 
@@ -332,7 +332,7 @@ class StatesDialog(wx.Dialog):
             return
         dialog = RepresentedStateEditorDialog(self, entity, self.client)
         if dialog.ShowModal() == wx.ID_OK:
-            self.status.SetLabel(f"Represented state set for {entity.name}.")
+            show_status(self.status, f"Represented state set for {entity.name}.")
             self.refresh_entities()
         dialog.Destroy()
         self.list.SetFocus()
@@ -370,7 +370,7 @@ class RepresentedStateEditorDialog(AccessibleDialog):
 
     def on_save(self, _event: wx.CommandEvent) -> None:
         if not self.state.GetValue().strip():
-            self.status.SetLabel("Enter a state value.")
+            show_status(self.status, "Enter a state value.")
             self.state.SetFocus()
             return
         attributes = _json_object(self.attributes, self.status)
@@ -381,7 +381,7 @@ class RepresentedStateEditorDialog(AccessibleDialog):
             run_network_task(self, lambda: self.client.set_state(self.entity.entity_id, state, attributes),
                              "Setting represented state...")
         except HomeAssistantRequestError as error:
-            self.status.SetLabel(str(error))
+            show_status(self.status, str(error))
             return
         self.EndModal(wx.ID_OK)
 
@@ -415,7 +415,7 @@ class EventRunnerDialog(AccessibleDialog):
         try:
             self.events = run_network_task(self, self.client.event_types, "Loading events...")
         except HomeAssistantRequestError as error:
-            self.status.SetLabel(str(error))
+            show_status(self.status, str(error))
             self.event_type.SetFocus()  # An event type can still be typed.
             return
         self.event_list.Set([
@@ -434,7 +434,7 @@ class EventRunnerDialog(AccessibleDialog):
     def on_fire(self, _event: wx.CommandEvent) -> None:
         event_type = self.event_type.GetValue().strip()
         if not event_type:
-            self.status.SetLabel("Enter an event type.")
+            show_status(self.status, "Enter an event type.")
             self.event_type.SetFocus()
             return
         data = _json_object(self.data, self.status)
@@ -443,7 +443,7 @@ class EventRunnerDialog(AccessibleDialog):
         try:
             run_network_task(self, lambda: self.client.fire_event(event_type, data), "Firing event...")
         except HomeAssistantRequestError as error:
-            self.status.SetLabel(str(error))
+            show_status(self.status, str(error))
             return
         self.EndModal(wx.ID_OK)
 
@@ -452,11 +452,11 @@ def _json_object(control: wx.TextCtrl, status: wx.StaticText) -> dict[str, objec
     try:
         value = json.loads(control.GetValue())
     except json.JSONDecodeError as error:
-        status.SetLabel(f"JSON is invalid: {error.msg}.")
+        show_status(status, f"JSON is invalid: {error.msg}.")
         control.SetFocus()
         return None
     if not isinstance(value, dict):
-        status.SetLabel("JSON data must be an object.")
+        show_status(status, "JSON data must be an object.")
         control.SetFocus()
         return None
     return value
@@ -557,7 +557,7 @@ class TemplateDialog(wx.Dialog):
     def on_render(self, _event: wx.CommandEvent) -> None:
         text = self.template.GetValue()
         if not text.strip():
-            self.status.SetLabel("Enter a template.")
+            show_status(self.status, "Enter a template.")
             self.template.SetFocus()
             return
         try:
@@ -565,7 +565,7 @@ class TemplateDialog(wx.Dialog):
                 self, lambda: self.client.render_template(text), "Rendering template..."))
         except HomeAssistantRequestError as error:
             self.result.SetValue("")
-            self.status.SetLabel(str(error))
+            show_status(self.status, str(error))
             self.template.SetFocus()
             return
         self.status.SetLabel("Rendered.")
