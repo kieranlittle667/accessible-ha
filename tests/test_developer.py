@@ -100,6 +100,17 @@ class DeveloperToolsTests(unittest.TestCase):
         dialog.Destroy()
         parent.Destroy()
 
+    def test_event_runner_focuses_the_type_field_when_no_events_are_listed(self) -> None:
+        parent = wx.Frame(None)
+        parent.Show()
+        client = Mock()
+        client.event_types.return_value = []
+        dialog = EventRunnerDialog(parent, client)
+        dialog.Show()
+        self.assertIs(wx.Window.FindFocus(), dialog.event_type)
+        dialog.Destroy()
+        parent.Destroy()
+
     def test_event_runner_lists_events_and_fills_the_chosen_type(self) -> None:
         parent = wx.Frame(None)
         client = Mock()
