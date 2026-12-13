@@ -425,6 +425,8 @@ class EventRunnerDialog(AccessibleDialog):
         if self.events:
             self.event_list.SetSelection(0)
             self.on_event_change(None)
+        else:
+            self.event_type.SetFocus()  # Nothing to choose, so start where it can be typed.
 
     def on_event_change(self, _event: wx.CommandEvent | None) -> None:
         index = self.event_list.GetSelection()
