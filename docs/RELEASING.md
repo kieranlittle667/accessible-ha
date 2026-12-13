@@ -235,9 +235,8 @@ path for reopening in Finder; they do not discard the installed update or backup
 The previous version is only kept until the app next starts, which deletes it.
 Folders left by an update that failed before the swap go after one day. A
 Windows swap that never finished (both `new` and `previous` present) is left
-alone for manual recovery. Successful
-temporary helpers are eligible for cleanup after one day; failed helpers are
-retained for diagnosis. Logs are `Logs/Update.log` on Windows and
+alone for manual recovery. Temporary helper copies are removed one day after
+they finish, whether or not the update worked. Logs are `Logs/Update.log` on Windows and
 `~/Library/Logs/accessible-ha/Update.log` on macOS, where the user can write even
 when the app is in `/Applications`. No administrator helper is installed, and
 Gatekeeper/quarantine checks are not disabled. Review logs before sharing.
