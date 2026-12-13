@@ -294,3 +294,24 @@ def test_native_failed_atomic_exchange_keeps_current_app(tmp_path):
     with pytest.raises(OSError):
         macos_update.exchange_bundles(target, tmp_path / "missing.app")
     assert (target / "marker").read_text() == "old"
+
+
+def test_helper_that_does_not_start_is_left_for_cleanup(tmp_path, signed_manifest, monkeypatch):
+    monkeypatch.setattr(platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(platform, "machine", lambda: "arm64")
+    target = make_bundle(tmp_path / "accessible-ha.app", __version__)
+    monkeypatch.setattr(updater, "installation_root", lambda: target)
+    monkeypatch.setattr(sys, "executable", str(target / "Contents/MacOS/accessible-ha"))
+    monkeypatch.setattr(updater, "_helper_parent", lambda: tmp_path)
+    response = io.BytesIO(signed_manifest(system="Darwin", machine="arm64"))
+    response.geturl = lambda: updater.PROJECT_URL
+    monkeypatch.setattr(updater, "urlopen", lambda *a, **kw: response)
+    monkeypatch.setattr(macos_update, "preflight", lambda _: None)
+    monkeypatch.setattr(macos_update, "validate_bundle", lambda *a, **kw: None)
+    monkeypatch.setattr(macos_update, "copy_bundle", lambda source, destination, **kw: shutil.copytree(source, destination))
+    monkeypatch.setattr(updater.subprocess, "Popen", Mock())
+    monkeypatch.setattr(updater, "_wait_for_helper_ready", Mock(side_effect=TimeoutError("not ready")))
+    with pytest.raises(TimeoutError):
+        updater.start_self_update(updater.Release("v99.0.0", "", "", ()))
+    helpers = list(tmp_path.glob("AccessibleHAUpdater-*"))
+    assert len(helpers) == 1 and (helpers[0] / "completed").is_file()
