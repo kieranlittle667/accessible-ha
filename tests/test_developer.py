@@ -102,12 +102,13 @@ class DeveloperToolsTests(unittest.TestCase):
 
     def test_event_runner_focuses_the_type_field_when_no_events_are_listed(self) -> None:
         parent = wx.Frame(None)
-        parent.Show()
         client = Mock()
         client.event_types.return_value = []
-        dialog = EventRunnerDialog(parent, client)
-        dialog.Show()
-        self.assertIs(wx.Window.FindFocus(), dialog.event_type)
+        # Test windows don't get real focus on every platform, so check the request.
+        focused = []
+        with patch.object(wx.Window, "SetFocus", lambda window: focused.append(window)):
+            dialog = EventRunnerDialog(parent, client)
+        self.assertIs(focused[-1], dialog.event_type)
         dialog.Destroy()
         parent.Destroy()
 
