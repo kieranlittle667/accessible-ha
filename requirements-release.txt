@@ -10,7 +10,7 @@ pyinstaller==6.22.3
 pyinstaller-hooks-contrib==2026.10
 setuptools==84.2.1
 
-cryptography==50.0.2
+cryptography==51.0.1
 bandit==1.9.4
 pip-audit==2.10.1
 # Reject runner-provided CA bundles affected by PYSEC-2026-4320.
