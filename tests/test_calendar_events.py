@@ -30,6 +30,13 @@ class CalendarTests(unittest.TestCase):
             with self.assertRaises(HomeAssistantRequestError):
                 client.calendar_events("calendar.family")
 
+    def test_orders_events_by_instant_across_time_zones(self) -> None:
+        lines = calendar_event_lines([
+            {"summary": "Second", "start": {"dateTime": "2026-12-14T09:30:00Z"}},
+            {"summary": "First", "start": {"dateTime": "2026-12-14T10:00:00+01:00"}},
+        ])
+        self.assertEqual([line.rsplit(": ", 1)[1] for line in lines], ["First", "Second"])
+
     def test_lines_sorted_with_all_day_times_and_location(self) -> None:
         lines = calendar_event_lines([
             {"summary": "Dentist", "start": {"dateTime": "2026-12-14T09:00:00"}, "end": {"dateTime": "2026-12-14T10:00:00"}, "location": "Main St"},
