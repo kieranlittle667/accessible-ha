@@ -876,5 +876,6 @@ def calendar_event_lines(events: list[dict[str, Any]]) -> list[str]:
         line = f"{text}: {summary}"
         if event.get("location"):
             line += f", at {event['location']}"
-        parsed.append((when.replace(tzinfo=None) if when.tzinfo else when, line))
+        # Treat all-day dates and times without an offset as local time.
+        parsed.append((when.astimezone(timezone.utc), line))
     return [line for _when, line in sorted(parsed, key=lambda pair: pair[0])]
