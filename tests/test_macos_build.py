@@ -199,7 +199,21 @@ def test_universal_build_refuses_mismatched_versions(tmp_path, monkeypatch):
     module = load_build_script()
     monkeypatch.setattr(module.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(module.platform, "machine", lambda: "x86_64")
-    monkeypatch.setattr(module.metadata, "distribution", lambda name: Mock(version="1"))
+    monkeypatch.setattr(module.metadata, "distribution", lambda name: Mock(version="1", files=[]))
     monkeypatch.setattr(module.metadata, "distributions", lambda **kw: [Mock(version="2")])
     with pytest.raises(SystemExit, match="Apple silicon wheel"):
         module.prepare_universal_packages(tmp_path / "out", tmp_path / "arm64")
+
+
+def test_universal_packages_include_compiled_audit_dependency(monkeypatch):
+    module = load_build_script()
+    monkeypatch.setattr(module.metadata, "files", lambda name: [Path("tomli/__init__.cpython-314-darwin.so")])
+    assert "tomli" in module.universal_packages()
+    monkeypatch.setattr(module.metadata, "files", lambda name: [Path("tomli/__init__.py")])
+    assert "tomli" not in module.universal_packages()
+
+    def missing(name):
+        raise module.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(module.metadata, "files", missing)
+    assert "tomli" not in module.universal_packages()

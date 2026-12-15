@@ -4,16 +4,16 @@
 from __future__ import annotations
 
 import argparse
-from importlib import metadata
-import platform
-import tempfile
 import os
+import platform
 import plistlib
 import re
 import shutil
 import stat
 import subprocess
 import sys
+import tempfile
+from importlib import metadata
 from pathlib import Path
 
 
@@ -112,15 +112,25 @@ def main() -> None:
 
 
 # The other bundled libraries already ship universal binaries. Never modify the
-# installed packages. Build from a private copy of these four distributions.
+# installed packages. Build from private copies of the native dependencies.
 PACKAGES = ("wxPython", "cryptography", "prismatoid", "cffi")
+
+
+def universal_packages() -> tuple[str, ...]:
+    # pip-audit installs compiled tomli wheels. Without pip-audit PyInstaller
+    # uses setuptools' pure Python copy, which needs no extra slice.
+    try:
+        files = metadata.files("tomli") or ()
+    except metadata.PackageNotFoundError:
+        return PACKAGES
+    return PACKAGES + ("tomli",) if any(path.suffix == ".so" for path in files) else PACKAGES
 
 
 def prepare_universal_packages(output: Path, arm: Path) -> None:
     if platform.system() != "Darwin" or platform.machine() != "x86_64":
         raise SystemExit("Use the Intel build environment for the universal download.")
     output.mkdir()
-    for name in PACKAGES:
+    for name in universal_packages():
         package = metadata.distribution(name)
         matches = list(metadata.distributions(name=name, path=[str(arm)]))
         if len(matches) != 1 or matches[0].version != package.version:
@@ -163,7 +173,7 @@ def build_universal(cmd: list[str], repo_root: Path) -> None:
     # Use the same versions as the tested Intel environment, including cffi.
     with tempfile.TemporaryDirectory() as folder:
         arm = Path(folder) / "arm64"
-        versions = [f"{name}=={metadata.version(name)}" for name in PACKAGES]
+        versions = [f"{name}=={metadata.version(name)}" for name in universal_packages()]
         subprocess.run([sys.executable, "-m", "pip", "install", "--no-deps", "--only-binary=:all:",
                         "--platform", "macosx_12_0_arm64", "--target", str(arm), *versions], check=True)
         combined = Path(folder) / "universal"
