@@ -214,13 +214,13 @@ Open Help > Check for updates, or press Shift+F1. Help > Version history opens t
 
 On Linux, updates are manual. Help > Check for updates tells you when a new version is out and opens the release page. Download the new tarball and unpack it over your current copy.
 
-On Windows and Mac, the previous version is deleted once the new one has started. On Windows, only the `Backups`, `Config`, `Logs` and `Settings` folders inside the app folder are carried over, so keep your own files elsewhere.
+On Windows, the previous version is deleted once the new one has started. On Mac, it's deleted as soon as the new one is in place. On Windows, only the `Backups`, `Config`, `Logs` and `Settings` folders inside the app folder are carried over, so keep your own files elsewhere.
 
 Packaged versions from 0.2.3 require signed update metadata and matching package hashes. If using an older version, manually install a current trusted release rather than relying on its old updater.
 
 On Windows you can leave a File Explorer window open on the app folder while updating. Close any other copy of accessible-ha running from that folder first. If an update can't be installed, your current version opens again.
 
-On Mac, install the app in Applications or your own Applications folder before updating; do not update a translocated copy or one on a disk image. See [Mac updater notes](MACOS_UPDATER.md) if an update fails.
+On Mac, the update is downloaded and checked while accessible-ha is still open. It then closes, the new version is put in place and opens, and it tells you which version you now have. Keep the app in Applications or your own Applications folder: a copy on a disk image, or one macOS is running from a temporary location, can't update itself. See [Mac updater notes](MACOS_UPDATER.md) if an update fails.
 
 ## Troubleshooting and reporting problems
 

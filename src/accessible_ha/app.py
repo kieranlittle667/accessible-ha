@@ -64,6 +64,7 @@ def main() -> None:
     frame.Show()
     wx.CallAfter(frame.activate_initial_focus)
     if not args.demo:
+        wx.CallAfter(frame.report_last_update)
         wx.CallAfter(frame.restore_saved_connection)
         wx.CallAfter(frame.start_automatic_update_checks)
         wx.CallAfter(remove_old_versions_in_background)

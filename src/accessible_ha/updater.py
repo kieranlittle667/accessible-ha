@@ -247,19 +247,19 @@ def start_self_update(release: Release) -> bool:
         manifest = _read_bounded(response, MAX_MANIFEST_BYTES)
     verify_manifest(manifest, expected_tag=release.tag)
     _validate_installation(target)
-    helper_root = Path(tempfile.mkdtemp(prefix="AccessibleHAUpdater-", dir=_helper_parent()))
-    helper_app = helper_root / (target.name if platform.system() == "Darwin" else "app")
     if platform.system() == "Darwin":
-        macos_update.copy_bundle(target, helper_app, expected_version=__version__)
-    else:
-        shutil.copytree(target, helper_app)
+        _prepare_macos_update(manifest, target)
+        return True
+    helper_root = Path(tempfile.mkdtemp(prefix="AccessibleHAUpdater-", dir=_helper_parent()))
+    helper_app = helper_root / "app"
+    shutil.copytree(target, helper_app)
     relative_executable = Path(sys.executable).resolve().relative_to(target)
     helper_executable = helper_app / relative_executable
     (helper_root / MANIFEST_NAME).write_bytes(manifest)
     (helper_root / "request.json").write_text(json.dumps({
         "target": str(target), "pid": os.getpid(), "tag": release.tag,
     }), encoding="utf-8")
-    environment = macos_update.clean_environment() if platform.system() == "Darwin" else os.environ.copy()
+    environment = os.environ.copy()
     environment["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     try:
         process = subprocess.Popen([str(helper_executable), "--apply-update"], cwd=helper_app,
@@ -277,6 +277,50 @@ def _mark_helper_finished(helper_root: Path) -> None:
         (helper_root / "completed").touch()
     except OSError:
         pass
+
+
+def _prepare_macos_update(manifest: bytes, target: Path) -> None:
+    """Download, check and stage the new app while this one is still open.
+
+    Once that has all worked, a small script waits for this app to quit, swaps the
+    bundles, deletes the old one and opens the new one. Nothing else is left behind.
+    """
+    update = verify_manifest(manifest)
+    version = update.tag[1:]
+    requirement = macos_update.signing_requirement(target)
+    work = Path(tempfile.mkdtemp(prefix="AccessibleHAUpdate-", dir=_helper_parent()))
+    staging = None
+    try:
+        source = _download_and_unpack(update, work, target)
+        macos_update.validate_bundle(source, expected_version=version, requirement=requirement)
+        # Staged on the app's own volume, so the swap is two renames.
+        staging = Path(tempfile.mkdtemp(prefix=".accessible-ha-update-", dir=target.parent))
+        macos_update.copy_bundle(source, staging / "new.app", expected_version=version,
+                                 requirement=requirement)
+        _write_update_log(target, f"Update {update.tag} downloaded and checked. Installing it once accessible-ha closes.")
+        macos_update.start_installer(target, staging, version, os.getpid(),
+                                     _macos_result_path(), _macos_log_root() / "Update.log")
+    except BaseException:
+        if staging is not None:
+            shutil.rmtree(staging, ignore_errors=True)
+        raise
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _macos_log_root() -> Path:
+    return Path.home() / "Library/Logs/accessible-ha"
+
+
+def _macos_result_path() -> Path:
+    return _macos_log_root() / "last-update.txt"
+
+
+def take_macos_update_result() -> tuple[bool, str] | None:
+    """How the last Mac update went, once: (True, version) or (False, reason)."""
+    if platform.system() != "Darwin":
+        return None
+    return macos_update.take_install_result(_macos_result_path())
 
 
 def _wait_for_helper_ready(process, helper_root: Path, timeout: float = 30) -> None:
@@ -371,11 +415,8 @@ def apply_update_from_command_line(arguments: list[str]) -> bool:
 
 
 def _start_app(target: Path) -> None:
-    if platform.system() == "Darwin":
-        macos_update.restart(target)
-    else:
-        # Not from the app folder, so the app doesn't keep that folder in use.
-        subprocess.Popen([str(target / "accessible-ha.exe")], cwd=Path.home(), close_fds=True)
+    # Not from the app folder, so the app doesn't keep that folder in use.
+    subprocess.Popen([str(target / "accessible-ha.exe")], cwd=Path.home(), close_fds=True)
 
 
 def _reopen_after_failure(target: Path, pid: int) -> None:
@@ -493,9 +534,19 @@ def _apply_downloaded_update(
 ) -> None:
     update = verify_manifest(manifest)
     _validate_installation(target)
-    if platform.system() == "Darwin":
-        macos_update.preflight(target)
     work = Path(tempfile.mkdtemp(prefix="payload-", dir=temp_root))
+    source = _download_and_unpack(update, work, target)
+    transaction = Path(tempfile.mkdtemp(prefix=".accessible-ha-update-", dir=target.parent))
+    replacement, backup = transaction / "new", transaction / "previous"
+    shutil.copytree(source, replacement)
+    _wait_for_process_exit(wait_pid)
+    verify_manifest(manifest)
+    _validate_installation(target)
+    _replace_installed_files(target, replacement, backup)
+
+
+def _download_and_unpack(update, work: Path, target: Path) -> Path:
+    """Download the signed package into work, check it, and return the unpacked app."""
     archive = work / "update.zip"
     stage = work / "stage"
     stage.mkdir()
@@ -516,27 +567,7 @@ def _apply_downloaded_update(
     source = _find_update_source(stage, target)
     if source is None:
         raise ValueError("The downloaded ZIP does not contain the expected application layout.")
-    if platform.system() == "Darwin":
-        macos_update.validate_bundle(source, expected_version=update.tag[1:])
-    # Stage on the destination volume. Native macOS copies preserve metadata,
-    # and the copied bundle is verified before touching the installed app.
-    transaction = Path(tempfile.mkdtemp(prefix=".accessible-ha-update-", dir=target.parent))
-    if platform.system() == "Darwin":
-        backup = transaction / "previous.app"
-        macos_update.copy_bundle(source, backup, expected_version=update.tag[1:])
-        _wait_for_process_exit(wait_pid)
-        verify_manifest(manifest)
-        _validate_installation(target)
-        macos_update.preflight(target)
-        macos_update.exchange_bundles(target, backup)
-        _write_update_log(target, f"Previous app retained at {backup}")
-        return
-    replacement, backup = transaction / "new", transaction / "previous"
-    shutil.copytree(source, replacement)
-    _wait_for_process_exit(wait_pid)
-    verify_manifest(manifest)
-    _validate_installation(target)
-    _replace_installed_files(target, replacement, backup)
+    return source
 
 
 def _verify_digest(archive: Path, expected_digest: str) -> None:
@@ -682,7 +713,8 @@ def remove_old_versions(target: Path | None = None, max_age_seconds: int = 86_40
             # Anything else in there was not put there by the updater. Both
             # "new" and "previous" mean a swap that never finished, where
             # "previous" may hold the only copy of someone's settings.
-            if not names <= {"new", "previous", "previous.app"} or {"new", "previous"} <= names:
+            if (not names <= {"new", "new.app", "previous", "previous.app"} or {"new", "previous"} <= names
+                    or {"new.app", "previous.app"} <= names):
                 continue
             # A recent folder may belong to an update that is still being staged.
             if not _holds_replaced_version(folder, names) and folder.stat().st_mtime >= cutoff:

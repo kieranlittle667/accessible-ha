@@ -9,6 +9,7 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import threading
 from types import SimpleNamespace
 from unittest.mock import Mock
 from zipfile import ZipFile
@@ -52,7 +53,7 @@ def test_bundle_copy_uses_ditto_and_verifies_the_copy(tmp_path, monkeypatch):
     macos_update.copy_bundle(source, destination, expected_version="1.2.3")
     run.assert_called_once_with(["/usr/bin/ditto", "--rsrc", "--extattr", "--acl", "--qtn",
                                  str(source), str(destination)], timeout=180)
-    validate.assert_called_once_with(destination, expected_version="1.2.3")
+    validate.assert_called_once_with(destination, expected_version="1.2.3", requirement=None)
 
 
 def test_bundle_validation_checks_identity_version_os_architecture_and_signature(tmp_path, monkeypatch, mac_platform):
@@ -144,174 +145,168 @@ def test_ready_helper_allows_update_flow_to_continue(tmp_path):
     process.terminate.assert_not_called()
 
 
-def test_restart_opens_explicit_new_instance_with_fresh_loader_state(tmp_path, monkeypatch):
-    monkeypatch.setenv("_PYI_APPLICATION_HOME_DIR", "/old/helper")
-    monkeypatch.setenv("DYLD_LIBRARY_PATH", "/old/helper/lib")
-    monkeypatch.setenv("PYTHONPATH", "/old/helper/python")
-    run = Mock()
-    monkeypatch.setattr(macos_update.subprocess, "run", run)
-    target = tmp_path / "App with spaces.app"
-    macos_update.restart(target)
-    assert run.call_args.args[0] == ["/usr/bin/open", "-n", "-a", str(target)]
-    environment = run.call_args.kwargs["env"]
-    assert environment["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
-    assert not {"_PYI_APPLICATION_HOME_DIR", "DYLD_LIBRARY_PATH", "PYTHONPATH"} & environment.keys()
-    assert os.environ["DYLD_LIBRARY_PATH"] == "/old/helper/lib"
-
-
-def test_restart_failure_reports_installed_app_and_manual_recovery(tmp_path, monkeypatch):
-    monkeypatch.setattr(macos_update.subprocess, "run", Mock(side_effect=subprocess.CalledProcessError(1, "open")))
-    with pytest.raises(RuntimeError, match="update is installed"):
-        macos_update.restart(tmp_path / "app.app")
-
-
 def test_macos_logs_use_writable_user_library(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     updater._write_update_log(Path("/Applications/accessible-ha.app"), "test update")
     assert "test update" in (tmp_path / "Library/Logs/accessible-ha/Update.log").read_text()
 
 
-def test_macos_helper_start_waits_for_ready_and_uses_verified_bundle_copy(tmp_path, signed_manifest, monkeypatch):
+def test_macos_update_is_checked_and_staged_before_the_app_quits(tmp_path, signed_manifest, monkeypatch):
     monkeypatch.setattr(platform, "system", lambda: "Darwin")
     monkeypatch.setattr(platform, "machine", lambda: "arm64")
     target = make_bundle(tmp_path / "Renamed app.app", __version__)
     monkeypatch.setattr(updater, "installation_root", lambda: target)
-    monkeypatch.setattr(sys, "executable", str(target / "Contents/MacOS/accessible-ha"))
     monkeypatch.setattr(updater, "_helper_parent", lambda: tmp_path)
-    response = io.BytesIO(signed_manifest(system="Darwin", machine="arm64"))
-    response.geturl = lambda: updater.PROJECT_URL
-    monkeypatch.setattr(updater, "urlopen", lambda *a, **kw: response)
+    monkeypatch.setattr(updater, "_write_update_log", lambda *a: None)
+    package = b"signed test archive"
+    manifest = signed_manifest(package, system="Darwin", machine="arm64")
+    responses = [io.BytesIO(manifest), io.BytesIO(package)]
+    for response in responses:
+        response.geturl = lambda: updater.PROJECT_URL
+    monkeypatch.setattr(updater, "urlopen", lambda *a, **kw: responses.pop(0))
+    monkeypatch.setattr(updater, "_extract_update_archive",
+                        lambda archive, stage: make_bundle(stage / "accessible-ha.app"))
     monkeypatch.setattr(macos_update, "preflight", lambda _: None)
-    monkeypatch.setattr(macos_update, "validate_bundle", lambda *a, **kw: None)
-    copies = []
-    def copy(source, destination, **kw):
-        copies.append((source, destination, kw))
-        shutil.copytree(source, destination)
-    monkeypatch.setattr(macos_update, "copy_bundle", copy)
-    launch = Mock()
-    monkeypatch.setattr(updater.subprocess, "Popen", launch)
-    ready = Mock()
-    monkeypatch.setattr(updater, "_wait_for_helper_ready", ready)
+    monkeypatch.setattr(macos_update, "signing_requirement", lambda bundle: "pinned certificate")
+    checks = []
+    monkeypatch.setattr(macos_update, "validate_bundle", lambda bundle, **kw: checks.append(kw))
+    monkeypatch.setattr(macos_update, "copy_bundle",
+                        lambda source, destination, **kw: (shutil.copytree(source, destination), checks.append(kw)))
+    installer = Mock()
+    monkeypatch.setattr(macos_update, "start_installer", installer)
     assert updater.start_self_update(updater.Release("v99.0.0", "", "", ()))
-    assert copies[0][0] == target
-    helper_app = copies[0][1]
-    assert helper_app.name == target.name
-    assert copies[0][2] == {"expected_version": __version__}
-    assert launch.call_args.args[0] == [str(helper_app / "Contents/MacOS/accessible-ha"), "--apply-update"]
-    assert launch.call_args.kwargs["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
-    ready.assert_called_once_with(launch.return_value, helper_app.parent)
-    assert json.loads((helper_app.parent / "request.json").read_text())["target"] == str(target)
+    # The installed app, then the download and its staged copy against the pinned certificate.
+    assert checks[1:] == [{"expected_version": "99.0.0", "requirement": "pinned certificate"}] * 2
+    staged_target, staging, version, pid = installer.call_args.args[:4]
+    assert (staged_target, version, pid) == (target, "99.0.0", os.getpid())
+    assert staging.parent == target.parent and (staging / "new.app").is_dir()
+    assert not list(tmp_path.glob("AccessibleHAUpdate-*")), "the download is removed once staged"
 
 
-def test_native_exchange_uses_correct_abi_and_flags(tmp_path, monkeypatch):
-    exchange = Mock(return_value=0)
-    monkeypatch.setattr(macos_update.ctypes, "CDLL", lambda *a, **kw: SimpleNamespace(renamex_np=exchange))
-    target, replacement = tmp_path / "app.app", tmp_path / "previous.app"
-    macos_update.exchange_bundles(target, replacement)
-    exchange.assert_called_once_with(os.fsencode(target), os.fsencode(replacement), 2)
-
-
-def test_invalid_helper_location_cannot_write_startup_error(tmp_path, monkeypatch):
-    helper = make_bundle(tmp_path / "arbitrary/app.app")
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(updater, "installation_root", lambda: helper)
-    monkeypatch.setattr(updater, "_helper_parent", lambda: tmp_path)
-    monkeypatch.setattr(updater, "_show_updater_error", Mock())
-    assert updater.apply_update_from_command_line(["--apply-update"])
-    assert not (helper.parent / "startup-error.txt").exists()
-
-
-def test_macos_install_verifies_staged_copy_then_exchanges_atomically(tmp_path, signed_manifest, monkeypatch):
+def test_failed_macos_update_leaves_nothing_beside_the_app(tmp_path, signed_manifest, monkeypatch):
     monkeypatch.setattr(platform, "system", lambda: "Darwin")
     monkeypatch.setattr(platform, "machine", lambda: "arm64")
-    target = make_bundle(tmp_path / "installed.app", __version__)
-    archive = io.BytesIO(b"signed test archive")
-    manifest = signed_manifest(archive.getvalue(), system="Darwin", machine="arm64")
-    archive.geturl = lambda: updater.PROJECT_URL
-    events = []
-    monkeypatch.setattr(updater, "urlopen", lambda *a, **kw: archive)
-    monkeypatch.setattr(macos_update, "preflight", lambda _: None)
-    monkeypatch.setattr(updater, "_write_update_log", lambda *a: None)
-    monkeypatch.setattr(updater, "_extract_update_archive", lambda archive, stage: make_bundle(stage / "accessible-ha.app"))
-    monkeypatch.setattr(macos_update, "validate_bundle", lambda *a, **kw: events.append("verified-source"))
-    def copy(source, destination, **kwargs):
-        shutil.copytree(source, destination)
-        events.append("verified-copy")
-    monkeypatch.setattr(macos_update, "copy_bundle", copy)
-    monkeypatch.setattr(updater, "_wait_for_process_exit", lambda _: events.append("wait"))
-    def swap(current, replacement):
-        assert current == target
-        assert replacement.name == "previous.app"
-        assert replacement.is_dir()
-        events.append("swap")
-    monkeypatch.setattr(macos_update, "exchange_bundles", swap)
-    updater._apply_downloaded_update(manifest, target, tmp_path)
-    assert events == ["verified-source", "verified-copy", "wait", "swap"]
+    target = make_bundle(tmp_path / "apps/accessible-ha.app", __version__)
+    monkeypatch.setattr(updater, "_helper_parent", lambda: tmp_path)
+    monkeypatch.setattr(macos_update, "signing_requirement", lambda bundle: "pinned certificate")
+    monkeypatch.setattr(updater, "_download_and_unpack",
+                        lambda update, work, target: make_bundle(work / "accessible-ha.app"))
+    monkeypatch.setattr(macos_update, "validate_bundle", lambda *a, **kw: None)
+    monkeypatch.setattr(macos_update, "copy_bundle", Mock(side_effect=ValueError("wrong certificate")))
+    with pytest.raises(ValueError, match="wrong certificate"):
+        updater._prepare_macos_update(signed_manifest(system="Darwin", machine="arm64"), target)
+    assert [path.name for path in target.parent.iterdir()] == ["accessible-ha.app"]
+    assert not list(tmp_path.glob("AccessibleHAUpdate-*"))
+
+
+def test_unsigned_copy_cannot_update_itself(tmp_path, monkeypatch):
+    monkeypatch.setattr(macos_update, "run_tool", lambda *a, **kw: "designated => cdhash H\"0123\"\n")
+    with pytest.raises(ValueError, match="isn't signed with a certificate"):
+        macos_update.signing_requirement(tmp_path)
+
+
+def test_signing_requirement_pins_the_installed_certificate(tmp_path, monkeypatch):
+    requirement = 'identifier "com.kieranlittle.accessible-ha" and certificate root = H"abcd"'
+    monkeypatch.setattr(macos_update, "run_tool", lambda *a, **kw: f"designated => {requirement}\n")
+    assert macos_update.signing_requirement(tmp_path) == requirement
+
+
+def test_update_result_is_reported_once(tmp_path):
+    result = tmp_path / "last-update.txt"
+    result.write_text("ok\n99.0.0\n")
+    assert macos_update.take_install_result(result) == (True, "99.0.0")
+    assert macos_update.take_install_result(result) is None
+    result.write_text("error\nThe previous version was kept.\n")
+    assert macos_update.take_install_result(result) == (False, "The previous version was kept.")
+
+
+def test_unfinished_mac_swap_is_never_cleaned_up(tmp_path, monkeypatch):
+    monkeypatch.setattr(platform, "system", lambda: "Darwin")
+    target = make_bundle(tmp_path / "accessible-ha.app", __version__)
+    unfinished = tmp_path / ".accessible-ha-update-abc"
+    make_bundle(unfinished / "new.app")
+    make_bundle(unfinished / "previous.app", "0.1.0")
+    os.utime(unfinished, (0, 0))
+    updater.remove_old_versions(target)
+    assert (unfinished / "previous.app").is_dir()
+
+
+def run_install_script(tmp_path, target, pid, *, staging=None):
+    staging = staging or tmp_path / ".accessible-ha-update-test"
+    result = tmp_path / "result.txt"
+    script = macos_update.INSTALL_SCRIPT.replace("/usr/bin/open", "/usr/bin/true")
+    subprocess.run(["/bin/sh", "-c", script, "test", str(pid), str(target), str(staging), "99.0.0",
+                    str(result)], check=False, timeout=30)
+    return macos_update.take_install_result(result)
+
+
+posix_only = pytest.mark.skipif(NATIVE_SYSTEM == "Windows", reason="Runs the real install script with /bin/sh")
+
+
+@posix_only
+def test_install_script_swaps_bundles_and_removes_the_old_one(tmp_path):
+    target = make_bundle(tmp_path / "Installed with spaces.app", __version__)
+    staging = tmp_path / ".accessible-ha-update-test"
+    make_bundle(staging / "new.app")
+    finished = subprocess.Popen(["/bin/sh", "-c", "exit 0"])
+    finished.wait()
+    assert run_install_script(tmp_path, target, finished.pid) == (True, "99.0.0")
+    assert plistlib.loads((target / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"] == "99.0.0"
+    assert not staging.exists()
+
+
+@posix_only
+def test_install_script_waits_for_the_app_to_quit(tmp_path):
+    target = make_bundle(tmp_path / "accessible-ha.app", __version__)
+    staging = tmp_path / ".accessible-ha-update-test"
+    make_bundle(staging / "new.app")
+    running = subprocess.Popen(["/bin/sleep", "1"])
+    # Reaped as soon as it ends, as launchd would reap the app; a zombie still answers kill -0.
+    reaper = threading.Thread(target=running.wait)
+    reaper.start()
+    assert run_install_script(tmp_path, target, running.pid) == (True, "99.0.0")
+    assert running.returncode is not None, "the swap happened only after the app quit"
+    reaper.join()
+
+
+@posix_only
+def test_install_script_keeps_the_installed_app_when_the_new_one_is_missing(tmp_path):
+    target = make_bundle(tmp_path / "accessible-ha.app", __version__)
+    staging = tmp_path / ".accessible-ha-update-test"
+    staging.mkdir()
+    finished = subprocess.Popen(["/bin/sh", "-c", "exit 0"])
+    finished.wait()
+    installed, reason = run_install_script(tmp_path, target, finished.pid)
+    assert not installed and "previous version was kept" in reason
+    assert plistlib.loads((target / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"] == __version__
+    assert not staging.exists()
 
 
 @native_macos
-def test_native_macos_signed_zip_copy_metadata_and_atomic_exchange(tmp_path, signed_manifest, monkeypatch):
-    """Actual native operations run on Mac CI; only HTTP and signing key are fixtures."""
+def test_native_macos_package_is_checked_against_the_installed_certificate(tmp_path, signed_manifest, monkeypatch):
+    """Real ditto and codesign; an ad hoc signature has no certificate, so it must be refused."""
     monkeypatch.setattr(platform, "system", lambda: "Darwin")
     monkeypatch.setattr(platform, "machine", lambda: NATIVE_MACHINE)
-    target = make_bundle(tmp_path / "Installed with spaces.app", __version__)
     source = make_bundle(tmp_path / "release/accessible-ha.app")
-    for bundle, marker in ((target, "old"), (source, "new")):
-        executable = bundle / "Contents/MacOS/accessible-ha"
-        subprocess.run(["/usr/bin/clang", "-x", "c", "-o", str(executable), "-"],
-                       input="int main(void) { return 0; }\n", text=True, check=True)
-        resources = bundle / "Contents/Resources"
-        resources.mkdir()
-        (resources / "marker").write_text(marker)
-        (resources / "marker-link").symlink_to("marker")
-        subprocess.run(["/usr/bin/xattr", "-w", "org.accessible-ha.update-test", marker, str(resources / "marker")], check=True)
-        subprocess.run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", str(bundle)], check=True)
-    helper_copy = tmp_path / "helper-copy.app"
-    macos_update.copy_bundle(target, helper_copy, expected_version=__version__)
+    executable = source / "Contents/MacOS/accessible-ha"
+    subprocess.run(["/usr/bin/clang", "-x", "c", "-o", str(executable), "-"],
+                   input="int main(void) { return 0; }\n", text=True, check=True)
+    (source / "Contents/Resources").mkdir()
+    (source / "Contents/Resources/marker").write_text("new")
+    (source / "Contents/Resources/marker-link").symlink_to("marker")
+    subprocess.run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", str(source)], check=True)
     package = tmp_path / "update.zip"
     macos_update.run_tool(["/usr/bin/ditto", "-c", "-k", "--keepParent", str(source), str(package)])
     manifest = signed_manifest(package.read_bytes(), system="Darwin", machine=macos_update.architecture())
     response = package.open("rb")
     response.geturl = lambda: updater.PROJECT_URL
     monkeypatch.setattr(updater, "urlopen", lambda *a, **kw: response)
-    monkeypatch.setattr(updater, "_write_update_log", lambda *a: None)
-    updater._apply_downloaded_update(manifest, target, tmp_path)
-    backup = next(tmp_path.glob(".accessible-ha-update-*/previous.app"))
-    assert (target / "Contents/Resources/marker").read_text() == "new"
-    assert (backup / "Contents/Resources/marker").read_text() == "old"
-    for bundle, version in ((target, "99.0.0"), (backup, __version__), (helper_copy, __version__)):
-        macos_update.validate_bundle(bundle, expected_version=version)
-        assert (bundle / "Contents/Resources/marker-link").is_symlink()
-        marker = (bundle / "Contents/Resources/marker").read_text()
-        assert macos_update.run_tool(["/usr/bin/xattr", "-p", "org.accessible-ha.update-test", str(bundle / "Contents/Resources/marker")]).strip() == marker
-
-
-@native_macos
-def test_native_failed_atomic_exchange_keeps_current_app(tmp_path):
-    target = tmp_path / "installed.app"
-    target.mkdir()
-    (target / "marker").write_text("old")
-    with pytest.raises(OSError):
-        macos_update.exchange_bundles(target, tmp_path / "missing.app")
-    assert (target / "marker").read_text() == "old"
-
-
-def test_helper_that_does_not_start_is_left_for_cleanup(tmp_path, signed_manifest, monkeypatch):
-    monkeypatch.setattr(platform, "system", lambda: "Darwin")
-    monkeypatch.setattr(platform, "machine", lambda: "arm64")
-    target = make_bundle(tmp_path / "accessible-ha.app", __version__)
-    monkeypatch.setattr(updater, "installation_root", lambda: target)
-    monkeypatch.setattr(sys, "executable", str(target / "Contents/MacOS/accessible-ha"))
-    monkeypatch.setattr(updater, "_helper_parent", lambda: tmp_path)
-    response = io.BytesIO(signed_manifest(system="Darwin", machine="arm64"))
-    response.geturl = lambda: updater.PROJECT_URL
-    monkeypatch.setattr(updater, "urlopen", lambda *a, **kw: response)
-    monkeypatch.setattr(macos_update, "preflight", lambda _: None)
-    monkeypatch.setattr(macos_update, "validate_bundle", lambda *a, **kw: None)
-    monkeypatch.setattr(macos_update, "copy_bundle", lambda source, destination, **kw: shutil.copytree(source, destination))
-    monkeypatch.setattr(updater.subprocess, "Popen", Mock())
-    monkeypatch.setattr(updater, "_wait_for_helper_ready", Mock(side_effect=TimeoutError("not ready")))
-    with pytest.raises(TimeoutError):
-        updater.start_self_update(updater.Release("v99.0.0", "", "", ()))
-    helpers = list(tmp_path.glob("AccessibleHAUpdater-*"))
-    assert len(helpers) == 1 and (helpers[0] / "completed").is_file()
+    work = tmp_path / "work"
+    work.mkdir()
+    unpacked = updater._download_and_unpack(updater.verify_manifest(manifest), work, tmp_path / "x.app")
+    macos_update.validate_bundle(unpacked, expected_version="99.0.0")
+    assert (unpacked / "Contents/Resources/marker-link").is_symlink()
+    with pytest.raises(ValueError, match="isn't signed with a certificate"):
+        macos_update.signing_requirement(unpacked)
+    with pytest.raises(ValueError, match="same certificate"):
+        macos_update.validate_bundle(unpacked, requirement='certificate leaf = H"0000000000000000000000000000000000000000"')
