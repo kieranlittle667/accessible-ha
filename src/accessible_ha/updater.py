@@ -361,7 +361,9 @@ def apply_update_from_command_line(arguments: list[str]) -> bool:
     helper_root = None
     helper_ready = False
     try:
-        if arguments != ["--apply-update"] or not getattr(sys, "frozen", False):
+        # Only Windows uses the copied helper. Mac updates must always use
+        # _prepare_macos_update and its native code signature checks.
+        if platform.system() != "Windows" or arguments != ["--apply-update"] or not getattr(sys, "frozen", False):
             raise ValueError("Update mode can only run from the packaged update helper.")
         helper_app = installation_root()
         if helper_app is None:
@@ -389,8 +391,6 @@ def apply_update_from_command_line(arguments: list[str]) -> bool:
         if type(pid) is not int or pid <= 0 or pid == os.getpid():
             raise ValueError("Invalid update parent process.")
         target = candidate
-        if platform.system() == "Darwin":
-            macos_update.preflight(target)
         (helper_root / "ready").touch()
         helper_ready = True
         _write_update_log(target, f"Preparing authenticated update {update.tag}.")

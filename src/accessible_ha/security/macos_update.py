@@ -7,12 +7,25 @@ from pathlib import Path
 import platform
 import plistlib
 import stat
+import struct
 import subprocess
 import tempfile
 
 from accessible_ha.security.update_manifest import architecture
 
 BUNDLE_ID = "com.kieranlittle.accessible-ha"
+# Accept the old signing key only when checking an existing installation.
+LEGACY_REQUIREMENT = (
+    f'identifier "{BUNDLE_ID}" and certificate leaf = H"E0E0D710C116B4D3ED847D3877690C8062802585"'
+)
+# Apple TN3127. Check the Developer ID CA and Application certificate extensions
+# as well as the team, so another Apple certificate type cannot sign an update.
+DEVELOPER_ID_REQUIREMENT = (
+    f'identifier "{BUNDLE_ID}" and anchor apple generic '
+    'and certificate 1[field.1.2.840.113635.100.6.2.6] exists '
+    'and certificate leaf[field.1.2.840.113635.100.6.1.13] exists '
+    'and certificate leaf[subject.OU] = "2C88QC6Q3G"'
+)
 
 
 def clean_environment() -> dict[str, str]:
@@ -51,19 +64,74 @@ def preflight(target: Path) -> None:
     probe.rmdir()
 
 
-def signing_requirement(bundle: Path) -> str:
-    """The installed app's designated requirement: which certificate an update must be signed with.
+def _check_signer(bundle: Path, requirement: str) -> None:
+    # Check the outer app's identity separately from --deep verification of its
+    # nested code. Frameworks have their own identifiers.
+    run_tool(["/usr/bin/codesign", "--verify", "--strict", "--all-architectures",
+              "--test-requirement", "=" + requirement, str(bundle)])
 
-    Neither the app nor its updates carry an Apple Team ID, so pinning the running app's own
-    certificate is what proves an update came from the same signer.
-    """
-    output = run_tool(["/usr/bin/codesign", "--display", "--requirements", "-", str(bundle)])
-    for line in output.splitlines():
-        designated, separator, requirement = line.partition("designated => ")
-        if separator and not designated.strip() and "certificate" in requirement:
-            return requirement.strip()
-    raise ValueError("This copy of accessible-ha isn't signed with a certificate, so it can't update itself. "
-                     "Download the new version from the release page instead.")
+
+def signing_requirement(bundle: Path) -> str:
+    """Both trusted installations may move forwards only to Developer ID."""
+    try:
+        _check_signer(bundle, f"({LEGACY_REQUIREMENT}) or ({DEVELOPER_ID_REQUIREMENT})")
+    except RuntimeError as error:
+        raise ValueError("This copy of accessible-ha isn't signed by a recognised publisher. "
+                         "Download the latest Mac version from the release page.") from error
+    return DEVELOPER_ID_REQUIREMENT
+
+
+# Mach-O constants from mach/machine.h, mach-o/loader.h and mach-o/fat.h.
+# Match the generic CPUs exactly, not specialised arm64e or x86_64h variants.
+_MAC_CPUS = {"arm64": (0x0100000C, 0), "x86_64": (0x01000007, 3)}
+_MACH_HEADER = struct.Struct("<8I")
+_FAT_RECORDS = {
+    0xCAFEBABE: struct.Struct(">5I"), 0xBEBAFECA: struct.Struct("<5I"),
+    0xCAFEBABF: struct.Struct(">IIQQII"), 0xBFBAFECA: struct.Struct("<IIQQII"),
+}
+
+
+def _supports_cpu(executable: Path, machine: str) -> bool:
+    """Read the signed executable directly. lipo needs Apple's developer tools."""
+    wanted = _MAC_CPUS[machine]
+    with executable.open("rb") as source:
+        length = os.fstat(source.fileno()).st_size
+
+        def matches_slice(offset: int, size: int) -> bool:
+            if size < _MACH_HEADER.size or offset + size > length:
+                return False
+            source.seek(offset)
+            header = source.read(_MACH_HEADER.size)
+            if len(header) != _MACH_HEADER.size:
+                return False
+            magic, cpu, subtype, kind, _, commands_size, _, _ = _MACH_HEADER.unpack(header)
+            return (magic == 0xFEEDFACF and kind == 2  # MH_MAGIC_64, MH_EXECUTE
+                    and (cpu, subtype & 0xFFFFFF) == wanted
+                    and commands_size <= size - _MACH_HEADER.size)
+
+        prefix = source.read(8)
+        if len(prefix) != 8:
+            return False
+        magic = int.from_bytes(prefix[:4], "big")
+        record = _FAT_RECORDS.get(magic)
+        if record is None:
+            return matches_slice(0, length)
+        count = int.from_bytes(prefix[4:], "big" if record.format.startswith(">") else "little")
+        if not 1 <= count <= 64:
+            return False
+        table = source.read(record.size * count)
+        if len(table) != record.size * count:
+            return False
+        found = False
+        for cpu, subtype, offset, size, *_ in record.iter_unpack(table):
+            if offset < 8 + len(table) or size < _MACH_HEADER.size or offset + size > length:
+                return False
+            if (cpu, subtype & 0xFFFFFF) == wanted:
+                # A fat table entry alone isn't enough. Check its slice as well.
+                if found or not matches_slice(offset, size):
+                    return False
+                found = True
+        return found
 
 
 def validate_bundle(bundle: Path, *, expected_version: str | None = None,
@@ -97,13 +165,11 @@ def validate_bundle(bundle: Path, *, expected_version: str | None = None,
     run_tool(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(bundle)])
     if requirement is not None:
         try:
-            run_tool(["/usr/bin/codesign", "--verify", "--deep", "--strict",
-                      "--test-requirement", "=" + requirement, str(bundle)])
+            _check_signer(bundle, requirement)
         except RuntimeError as error:
-            raise ValueError("The update isn't signed with the same certificate as this copy of "
-                             "accessible-ha, so it wasn't installed.") from error
-    supported = run_tool(["/usr/bin/lipo", "-archs", str(executable)]).split()
-    if architecture() not in supported:
+            raise ValueError("The update doesn't have the expected Developer ID signature. "
+                             "Your current app has been kept.") from error
+    if not _supports_cpu(executable, architecture()):
         raise ValueError("The macOS update's executable does not support this app's CPU architecture.")
 
 

@@ -31,9 +31,12 @@ make old installations safe, guarantee build integrity or prove that the feed
 contains the latest release. Expiry requires a reasonably accurate local clock.
 See [RELEASING.md](docs/RELEASING.md) for bootstrap, signing, rotation and recovery.
 
-The free Mac code-signing identity is self-signed and unnotarized. Windows has
-no Authenticode identity. OS reputation/Gatekeeper prompts can therefore remain;
-they are separate from mandatory update signature verification.
+From 0.4.7, Mac releases use Apple's Developer ID and notarisation. The Mac
+updater checks the Ed25519 manifest and accepts only Developer ID Application
+signatures for team `2C88QC6Q3G` and bundle ID `com.kieranlittle.accessible-ha`
+on incoming apps. It recognises the original local certificate only when
+checking an existing installation. Windows packages don't have an Authenticode
+signature.
 
 Home Assistant credentials use the native Windows/macOS vault. REST, OAuth token
 exchange and WebSocket authentication do not follow redirects. HTTPS is the

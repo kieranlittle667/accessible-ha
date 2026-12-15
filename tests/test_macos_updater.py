@@ -7,6 +7,7 @@ from pathlib import Path
 import platform
 import plistlib
 import shutil
+import struct
 import subprocess
 import sys
 import threading
@@ -21,13 +22,17 @@ from accessible_ha.security import macos_update
 
 NATIVE_SYSTEM = platform.system()
 NATIVE_MACHINE = platform.machine()
-native_macos = pytest.mark.skipif(NATIVE_SYSTEM != "Darwin", reason="Requires real macOS ditto, codesign and renamex_np")
+native_macos = pytest.mark.skipif(NATIVE_SYSTEM != "Darwin", reason="Requires macOS ditto, codesign and clang")
+
+
+def macho(cpu=0x0100000C, subtype=0, kind=2):
+    return struct.pack("<8I", 0xFEEDFACF, cpu, subtype, kind, 0, 0, 0, 0)
 
 
 def make_bundle(path, version="99.0.0"):
     (path / "Contents/MacOS").mkdir(parents=True)
     executable = path / "Contents/MacOS/accessible-ha"
-    executable.write_text("test executable")
+    executable.write_bytes(macho())
     executable.chmod(0o755)
     (path / "Contents/Info.plist").write_bytes(plistlib.dumps({
         "CFBundleIdentifier": macos_update.BUNDLE_ID, "CFBundleExecutable": "accessible-ha",
@@ -58,11 +63,10 @@ def test_bundle_copy_uses_ditto_and_verifies_the_copy(tmp_path, monkeypatch):
 
 def test_bundle_validation_checks_identity_version_os_architecture_and_signature(tmp_path, monkeypatch, mac_platform):
     bundle = make_bundle(tmp_path / "app.app")
-    run = Mock(side_effect=["", "arm64 x86_64"])
+    run = Mock(return_value="")
     monkeypatch.setattr(macos_update, "run_tool", run)
     macos_update.validate_bundle(bundle, expected_version="99.0.0")
-    assert run.call_args_list[0].args[0][0] == "/usr/bin/codesign"
-    assert run.call_args_list[1].args[0][:2] == ["/usr/bin/lipo", "-archs"]
+    run.assert_called_once_with(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(bundle)])
 
 
 @pytest.mark.parametrize("change,error", [
@@ -86,12 +90,43 @@ def test_incompatible_bundle_is_rejected_before_install(tmp_path, monkeypatch, m
 
 def test_wrong_cpu_and_broken_signature_are_rejected(tmp_path, monkeypatch, mac_platform):
     bundle = make_bundle(tmp_path / "app.app")
-    monkeypatch.setattr(macos_update, "run_tool", Mock(side_effect=["", "x86_64"]))
+    (bundle / "Contents/MacOS/accessible-ha").write_bytes(macho(0x01000007, 3))
+    monkeypatch.setattr(macos_update, "run_tool", Mock(return_value=""))
     with pytest.raises(ValueError, match="CPU architecture"):
         macos_update.validate_bundle(bundle)
     monkeypatch.setattr(macos_update, "run_tool", Mock(side_effect=RuntimeError("signature invalid")))
     with pytest.raises(RuntimeError, match="signature invalid"):
         macos_update.validate_bundle(bundle)
+
+
+@pytest.mark.parametrize("endian", [">", "<"])
+@pytest.mark.parametrize("fat64", [True, False])
+def test_universal_macho_checks_table_and_actual_slice(tmp_path, endian, fat64):
+    executable = tmp_path / "accessible-ha"
+    record = struct.Struct(endian + ("IIQQII" if fat64 else "5I"))
+    offset = 8 + record.size * 2
+    table = struct.pack(endian + "II", 0xCAFEBABF if fat64 else 0xCAFEBABE, 2)
+    reserved = (0,) if fat64 else ()
+    table += record.pack(0x01000007, 3, offset, 32, 0, *reserved)
+    table += record.pack(0x0100000C, 0, offset + 32, 32, 0, *reserved)
+    intel = macho(0x01000007, 3)
+    executable.write_bytes(table + intel + macho())
+    assert macos_update._supports_cpu(executable, "arm64")
+    assert macos_update._supports_cpu(executable, "x86_64")
+    for invalid in (table[:-1], table + intel, table + intel + intel):
+        executable.write_bytes(invalid)
+        assert not macos_update._supports_cpu(executable, "arm64")
+
+
+@pytest.mark.parametrize("contents", [
+    b"", b"arm64", macho()[:-1], macho(kind=6), macho(subtype=2), macho(0x01000007, 8),
+    struct.pack(">II", 0xCAFEBABE, 0xFFFFFFFF),
+])
+def test_unrecognised_or_malformed_macho_fails_closed(tmp_path, contents):
+    executable = tmp_path / "accessible-ha"
+    executable.write_bytes(contents)
+    for machine in ("arm64", "x86_64"):
+        assert not macos_update._supports_cpu(executable, machine)
 
 
 def test_preflight_rejects_translocation_without_network_or_closing_app(tmp_path, monkeypatch):
@@ -163,7 +198,13 @@ def test_macos_update_is_checked_and_staged_before_the_app_quits(tmp_path, signe
     responses = [io.BytesIO(manifest), io.BytesIO(package)]
     for response in responses:
         response.geturl = lambda: updater.PROJECT_URL
-    monkeypatch.setattr(updater, "urlopen", lambda *a, **kw: responses.pop(0))
+    requests = []
+
+    def respond(request, **kwargs):
+        requests.append(request.full_url)
+        return responses.pop(0)
+
+    monkeypatch.setattr(updater, "urlopen", respond)
     monkeypatch.setattr(updater, "_extract_update_archive",
                         lambda archive, stage: make_bundle(stage / "accessible-ha.app"))
     monkeypatch.setattr(macos_update, "preflight", lambda _: None)
@@ -175,6 +216,10 @@ def test_macos_update_is_checked_and_staged_before_the_app_quits(tmp_path, signe
     installer = Mock()
     monkeypatch.setattr(macos_update, "start_installer", installer)
     assert updater.start_self_update(updater.Release("v99.0.0", "", "", ()))
+    assert requests == [
+        updater.PROJECT_URL + "/releases/download/v99.0.0/accessible-ha-update.json",
+        updater.PROJECT_URL + "/releases/download/v99.0.0/accessible-ha-macOS-arm64.zip",
+    ]
     # The installed app, then the download and its staged copy against the pinned certificate.
     assert checks[1:] == [{"expected_version": "99.0.0", "requirement": "pinned certificate"}] * 2
     staged_target, staging, version, pid = installer.call_args.args[:4]
@@ -199,16 +244,71 @@ def test_failed_macos_update_leaves_nothing_beside_the_app(tmp_path, signed_mani
     assert not list(tmp_path.glob("AccessibleHAUpdate-*"))
 
 
-def test_unsigned_copy_cannot_update_itself(tmp_path, monkeypatch):
-    monkeypatch.setattr(macos_update, "run_tool", lambda *a, **kw: "designated => cdhash H\"0123\"\n")
-    with pytest.raises(ValueError, match="isn't signed with a certificate"):
-        macos_update.signing_requirement(tmp_path)
+def test_only_the_installed_copy_can_use_the_old_certificate(tmp_path, monkeypatch, mac_platform):
+    bundle = make_bundle(tmp_path / "app.app")
+    legacy = ('identifier "com.kieranlittle.accessible-ha" and certificate leaf = '
+              'H"E0E0D710C116B4D3ED847D3877690C8062802585"')
+    developer_id = (
+        'identifier "com.kieranlittle.accessible-ha" and anchor apple generic '
+        'and certificate 1[field.1.2.840.113635.100.6.2.6] exists '
+        'and certificate leaf[field.1.2.840.113635.100.6.1.13] exists '
+        'and certificate leaf[subject.OU] = "2C88QC6Q3G"'
+    )
+    run = Mock(side_effect=["", "", ""])
+    monkeypatch.setattr(macos_update, "run_tool", run)
+    requirement = macos_update.signing_requirement(bundle)
+    assert requirement == developer_id
+    macos_update.validate_bundle(bundle, expected_version="99.0.0", requirement=requirement)
+    calls = [call.args[0] for call in run.call_args_list]
+    assert calls[0][-3:] == ["--test-requirement", f"=({legacy}) or ({developer_id})", str(bundle)]
+    assert calls[1] == ["/usr/bin/codesign", "--verify", "--deep", "--strict", str(bundle)]
+    assert calls[2] == ["/usr/bin/codesign", "--verify", "--strict", "--all-architectures",
+                        "--test-requirement", "=" + developer_id, str(bundle)]
 
 
-def test_signing_requirement_pins_the_installed_certificate(tmp_path, monkeypatch):
-    requirement = 'identifier "com.kieranlittle.accessible-ha" and certificate root = H"abcd"'
-    monkeypatch.setattr(macos_update, "run_tool", lambda *a, **kw: f"designated => {requirement}\n")
-    assert macos_update.signing_requirement(tmp_path) == requirement
+def test_unrecognised_installed_signer_stops_before_download(tmp_path, signed_manifest, monkeypatch, mac_platform):
+    download = Mock()
+    monkeypatch.setattr(updater, "_download_and_unpack", download)
+    monkeypatch.setattr(macos_update, "run_tool", Mock(side_effect=RuntimeError("unknown signer")))
+    with pytest.raises(ValueError, match="recognised publisher"):
+        updater._prepare_macos_update(signed_manifest(system="Darwin", machine="arm64"), tmp_path / "app.app")
+    download.assert_not_called()
+
+
+@pytest.mark.parametrize("reason", ["old leaf", "wrong team", "wrong app ID", "Apple Development"])
+def test_wrong_update_signer_is_rejected_before_staging(
+    tmp_path, signed_manifest, monkeypatch, mac_platform, reason,
+):
+    target = make_bundle(tmp_path / "installed.app")
+    monkeypatch.setattr(updater, "_helper_parent", lambda: tmp_path)
+    monkeypatch.setattr(updater, "_download_and_unpack",
+                        lambda update, work, target: make_bundle(work / "accessible-ha.app"))
+    run = Mock(side_effect=["", "", RuntimeError(reason)])
+    monkeypatch.setattr(macos_update, "run_tool", run)
+    install = Mock()
+    monkeypatch.setattr(macos_update, "start_installer", install)
+    with pytest.raises(ValueError, match="expected Developer ID"):
+        updater._prepare_macos_update(signed_manifest(system="Darwin", machine="arm64"), target)
+    assert run.call_args.args[0][-2] == "=" + macos_update.DEVELOPER_ID_REQUIREMENT
+    install.assert_not_called()
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_correctly_named_mac_zip_with_changed_contents_is_rejected(
+    tmp_path, signed_manifest, monkeypatch, mac_platform,
+):
+    target = make_bundle(tmp_path / "installed.app")
+    response = io.BytesIO(b"changed")
+    response.geturl = lambda: updater.PROJECT_URL
+    monkeypatch.setattr(updater, "urlopen", lambda *a, **kw: response)
+    monkeypatch.setattr(updater, "_helper_parent", lambda: tmp_path)
+    monkeypatch.setattr(macos_update, "run_tool", Mock(return_value=""))
+    extract = Mock()
+    monkeypatch.setattr(updater, "_extract_update_archive", extract)
+    with pytest.raises(ValueError, match="SHA-256"):
+        updater._prepare_macos_update(signed_manifest(b"trusted", system="Darwin", machine="arm64"), target)
+    extract.assert_not_called()
+    assert list(tmp_path.iterdir()) == [target]
 
 
 def test_update_result_is_reported_once(tmp_path):
@@ -289,7 +389,12 @@ def test_native_macos_package_is_checked_against_the_installed_certificate(tmp_p
     monkeypatch.setattr(platform, "machine", lambda: NATIVE_MACHINE)
     source = make_bundle(tmp_path / "release/accessible-ha.app")
     executable = source / "Contents/MacOS/accessible-ha"
-    subprocess.run(["/usr/bin/clang", "-x", "c", "-o", str(executable), "-"],
+    # Under Rosetta the compiler may only be available as an arm64 binary.
+    # Run it natively, targeting the architecture of the Python test process.
+    translated = subprocess.run(["/usr/sbin/sysctl", "-in", "sysctl.proc_translated"],
+                                capture_output=True, text=True, check=False)
+    prefix = ["/usr/bin/arch", "-arm64"] if translated.stdout.strip() == "1" else []
+    subprocess.run([*prefix, "/usr/bin/clang", "-arch", NATIVE_MACHINE, "-x", "c", "-o", str(executable), "-"],
                    input="int main(void) { return 0; }\n", text=True, check=True)
     (source / "Contents/Resources").mkdir()
     (source / "Contents/Resources/marker").write_text("new")
@@ -306,7 +411,7 @@ def test_native_macos_package_is_checked_against_the_installed_certificate(tmp_p
     unpacked = updater._download_and_unpack(updater.verify_manifest(manifest), work, tmp_path / "x.app")
     macos_update.validate_bundle(unpacked, expected_version="99.0.0")
     assert (unpacked / "Contents/Resources/marker-link").is_symlink()
-    with pytest.raises(ValueError, match="isn't signed with a certificate"):
+    with pytest.raises(ValueError, match="recognised publisher"):
         macos_update.signing_requirement(unpacked)
-    with pytest.raises(ValueError, match="same certificate"):
-        macos_update.validate_bundle(unpacked, requirement='certificate leaf = H"0000000000000000000000000000000000000000"')
+    with pytest.raises(ValueError, match="expected Developer ID"):
+        macos_update.validate_bundle(unpacked, requirement=macos_update.DEVELOPER_ID_REQUIREMENT)

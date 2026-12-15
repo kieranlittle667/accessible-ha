@@ -36,6 +36,7 @@ def test_signer_and_client_interoperate_for_both_platforms(tmp_path, signer):
     for system, arch, executable in (
         ("Windows", "x86_64", "accessible-ha/accessible-ha.exe"),
         ("Darwin", "arm64", "accessible-ha.app/Contents/MacOS/accessible-ha"),
+        ("Darwin", "x86_64", "accessible-ha.app/Contents/MacOS/accessible-ha"),
     ):
         path = tmp_path / update_manifest.asset_name(system, arch)
         with ZipFile(path, "w") as archive:
@@ -43,7 +44,13 @@ def test_signer_and_client_interoperate_for_both_platforms(tmp_path, signer):
         specifications.append(f"{system}:{arch}:{path}")
     output = tmp_path / update_manifest.MANIFEST_NAME
     module.sign_release(f"v{__version__}", specifications, output)
-    for system, arch in (("Windows", "x86_64"), ("Darwin", "arm64")):
+    assert output.name == "accessible-ha-update.json"
+    data = json.loads(base64.b64decode(json.loads(output.read_bytes())["payload"]))
+    assert data["schema"] == 1
+    assert [asset["name"] for asset in data["assets"]] == [
+        "accessible-ha-Windows-x86_64.zip", "accessible-ha-macOS-arm64.zip", "accessible-ha-macOS-x86_64.zip",
+    ]
+    for system, arch in (("Windows", "x86_64"), ("Darwin", "arm64"), ("Darwin", "x86_64")):
         update = update_manifest.verify_manifest(output.read_bytes(), current_version="0.0.0", system=system, machine=arch)
         assert update.name == update_manifest.asset_name(system, arch)
         with (tmp_path / update.name).open("rb") as source:

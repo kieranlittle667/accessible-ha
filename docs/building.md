@@ -46,4 +46,4 @@ Build on the target operating system:
 - Windows: `python scripts/build-windows-app.py`, output in `dist/windows/accessible-ha/`.
 - macOS: `python scripts/build-macos-app.py`, output in `dist/macos/accessible-ha.app`.
 
-Mac builds need the configured code-signing identity. See [releasing](RELEASING.md) for signing, release verification and recovery instructions.
+For a local Mac build without a signing certificate, run `MACOS_CODESIGN_IDENTITY=- python scripts/build-macos-app.py`. Ad hoc builds can't install updates. See [releasing](RELEASING.md) for Developer ID signing and release checks.

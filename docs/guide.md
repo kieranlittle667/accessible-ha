@@ -24,23 +24,23 @@ accessible-ha is a keyboard and screen-reader friendly desktop client for Home A
 
 ## Installation
 
-Download the appropriate ZIP from the [latest release](https://github.com/kieranlittle667/accessible-ha/releases/latest).
+Download the package for your computer from the [latest release](https://github.com/kieranlittle667/accessible-ha/releases/latest).
 
 ### Windows
 
-64-bit Windows 10 or later is required. Extract the entire ZIP to a folder you can write to, and run `accessible-ha.exe` from that folder. Do not run the executable from inside the ZIP or move it away from the bundled files.
+64-bit Windows 10 or later is required. Extract the entire ZIP to a folder you can write to, and run `accessible-ha.exe` from that folder. Keep the executable with the other files. Windows may display a warning because the package doesn't have an Authenticode signature.
 
 ### macOS
 
-Choose the arm64 ZIP for Apple Silicon or the x86_64 ZIP for Intel Macs. Extract it and move accessible-ha.app to Applications, or to your own Applications folder if you cannot write to the system Applications folder. Open the app from there.
+1. Download `accessible-ha-macOS-arm64.zip` for Apple silicon or `accessible-ha-macOS-x86_64.zip` for Intel.
+2. Quit any running copy of accessible-ha. Open the ZIP in Finder and move `accessible-ha.app` to Applications, or to your own Applications folder if you can't write to the system folder.
+3. Open the app from there. macOS may ask for Local Network or Keychain access again when the signing identity changes.
 
 ### Linux
 
 Download `accessible-ha-Linux-x86_64.tar.gz` and unpack it anywhere you can write to. Run `accessible-ha` from the unpacked `accessible-ha` folder. To add it to your application menu, copy `accessible-ha.desktop` to `~/.local/share/applications` and set its `Exec` line to the full path of the `accessible-ha` program.
 
 You need a 64-bit distribution with glibc 2.34 or later, such as Ubuntu 22.04, Debian 12 or Fedora 36, or newer, and a GTK 3 desktop. Credentials are stored in your desktop keyring, so GNOME Keyring or KWallet (the Secret Service) must be running and unlocked. See [Linux notes](#linux-notes).
-
-Windows packages are not Authenticode-signed and Mac packages use a local signing identity rather than Apple notarisation. The operating system may display a trust warning. Only open packages obtained from a trusted source. Application update signatures are separate from operating-system code signing.
 
 ## Getting started
 
@@ -196,7 +196,7 @@ accessible-ha has been tested with VoiceOver on macOS.
 
 Use Option+M or the VoiceOver context menu command for entity actions. Command+R refreshes; R by itself jumps to matching names.
 
-Allow Local Network access in System Settings > Privacy & Security > Local Network when connecting to a LAN server. Keychain prompts concern access to the stored token. Gatekeeper concerns the app's signing identity. Repeated Local Network prompts can occur with the current local signing arrangement; see [Mac permissions](MACOS_PERMISSIONS.md).
+Allow Local Network access in System Settings > Privacy & Security > Local Network when connecting to a LAN server. Keychain prompts concern access to the stored token. Gatekeeper concerns the app's signing identity. See [Mac permissions](MACOS_PERMISSIONS.md) if prompts keep appearing.
 
 ## Linux notes
 
@@ -219,6 +219,8 @@ On Windows, the previous version is deleted once the new one has started. On Mac
 Packaged versions from 0.2.3 require signed update metadata and matching package hashes. If using an older version, manually install a current trusted release rather than relying on its old updater.
 
 On Windows you can leave a File Explorer window open on the app folder while updating. Close any other copy of accessible-ha running from that folder first. If an update can't be installed, your current version opens again.
+
+Mac releases from 0.4.7 use Developer ID. Use **Help > Check for updates** as usual. If an older copy can't install an update, quit it and [install the latest Mac package](#macos).
 
 On Mac, the update is downloaded and checked while accessible-ha is still open. It then closes, the new version is put in place and opens, and it tells you which version you now have. Keep the app in Applications or your own Applications folder: a copy on a disk image, or one macOS is running from a temporary location, can't update itself. See [Mac updater notes](MACOS_UPDATER.md) if an update fails.
 
