@@ -5,12 +5,21 @@
 From 0.4.7, Mac releases use Developer ID and notarisation. The filenames
 and signed update manifest stay the same for existing installations.
 
-Use **Help > Check for updates** to install a newer release. If your copy can't
-update, quit accessible-ha and [install the latest Mac ZIP](guide.md#macos).
+Use **Help > Check for updates**. Older Intel copies running under Rosetta
+request `accessible-ha-macOS-x86_64.zip` even on Apple silicon. From 0.4.7,
+that ZIP contains a universal app. It sets `LSRequiresNativeExecution` so
+macOS runs it natively on either processor. The `arm64` ZIP is for Apple
+silicon only.
+
+Older updaters use `lipo`, which may prompt for Apple developer tools. If
+that happens, quit accessible-ha and [install the latest Mac ZIP](guide.md#macos).
+The updater in 0.4.7 reads the executable directly without those tools.
 macOS may ask again for [Local Network or Keychain access](MACOS_PERMISSIONS.md)
 when the signing identity changes.
 
 ## How an update works
+
+These steps apply when the installed app is 0.4.7 or later.
 
 1. The app checks its current signature, version and installation folder. It
    verifies `accessible-ha-update.json` with the built-in Ed25519
@@ -23,11 +32,11 @@ when the signing identity changes.
    and identifier `com.kieranlittle.accessible-ha`.
 4. The app copies the replacement into a hidden `.accessible-ha-update-*`
    folder beside the installed app and checks that copy again.
-5. A short script waits for accessible-ha to quit. It moves the old app aside
-   and renames the new one into place. If the second rename fails, the script
-   tries to put the old copy back.
-6. After a successful swap the script removes the old copy and opens the new
-   one. On startup accessible-ha reports the result.
+5. A script waits for accessible-ha to quit, moves the old app to `previous.app`
+   in that folder and renames the new app into place. If the rename fails or
+   macOS refuses to open the update, it tries to restore and reopen the old app.
+6. The script removes the old copy once macOS accepts the request to open the
+   new one. A crash after that point won't trigger automatic recovery.
 
 ## Troubleshooting
 
@@ -38,17 +47,29 @@ when the signing identity changes.
   update. Install the official Developer ID download manually.
 - The log is `~/Library/Logs/accessible-ha/Update.log`. Remove private details
   before sharing it.
-- If the old app can't be put back, the error gives the path to its recovery
-  folder. Keep that folder until you've recovered the app.
+
+If neither version opens, check the last entry in the log. If it says the old
+copy was restored, try opening it from Applications. If it gives a path to
+`previous.app`, the updater couldn't put it back. Automatic clean-up leaves
+that recovery folder alone.
+
+1. In Finder, press Command+Shift+G and paste the folder path from the log,
+   leaving off `/previous.app`. Press Return.
+2. Copy `previous.app` to a separate folder and rename the copy `accessible-ha.app`.
+3. Quit any running copy. Put the recovered app back in Applications and open
+   it. Keep the recovery folder until you've checked the app works.
 
 ## Testing a release
 
-Test both processors. Check an update from the previously published,
-locally signed version to the Developer ID build. For subsequent releases,
-also check an update between Developer ID builds. Verify the
-reported version, saved connection, Local Network prompt, Keychain access and
-VoiceOver announcements. Use a separate test account or Mac for recovery
-tests. Record which checks were actually run.
+- Check an update from 0.4.6 to the Developer ID build on both processors.
+  On Apple silicon, also update an old Intel copy running under Rosetta
+  and check the new app runs natively.
+- For subsequent releases, also check updates between Developer ID builds.
+- Check the reported version, saved connection, Local Network prompt,
+  Keychain access and VoiceOver announcements after each update.
+- Run `python -m pytest -q tests/test_macos_updater.py` on a Mac. Check the
+  simulated launch failure restores the old app and a blocked restore leaves
+  `previous.app` intact after clean-up. Record which checks actually ran.
 
 ## Intel packaging regression found during release
 

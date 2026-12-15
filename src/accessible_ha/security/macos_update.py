@@ -182,7 +182,7 @@ def copy_bundle(source: Path, destination: Path, *, expected_version: str | None
 
 
 # Runs after the app quits, so it can't be part of it. The values arrive as arguments and
-# never become part of the script. On any failure the installed app is kept or put back.
+# never become part of the script. Keep the old bundle until macOS accepts the launch.
 INSTALL_SCRIPT = r"""
 pid=$1 target=$2 staging=$3 version=$4 result=$5
 new="$staging/new.app"
@@ -192,35 +192,59 @@ finish() {
     printf '%s\n' "$1" "$2" > "$result"
     printf '%s\n' "$2"
 }
+move_bundle() {
+    # mv would nest an app inside an occupied destination. Use rename(2).
+    [ -d "$1" ] && [ ! -L "$1" ] && [ ! -e "$2" ] && [ ! -L "$2" ] &&
+        /usr/bin/perl -e 'rename $ARGV[0], $ARGV[1] or die "rename: $!\n"' "$1" "$2"
+}
+discard_unused_stage() {
+    [ ! -e "$old" ] && [ ! -L "$old" ] && /bin/rm -rf "$staging"
+}
 count=0
 while /bin/kill -0 "$pid" 2>/dev/null; do
     count=$((count + 1))
     if [ "$count" -ge 600 ]; then
         finish error "accessible-ha didn't close within two minutes, so the update wasn't installed."
-        /bin/rm -rf "$staging"
+        discard_unused_stage
         exit 1
     fi
     /bin/sleep 0.2
 done
-if ! /bin/mv "$target" "$old"; then
+# A starting app calls remove_old_versions. Its cleanup must ignore this
+# directory during launch and after any failure that leaves a recovery copy.
+if ! /bin/mkdir "$staging/keep" || ! move_bundle "$target" "$old"; then
     finish error "The update couldn't replace the app, so the previous version was kept."
-    /bin/rm -rf "$staging"
+    discard_unused_stage
     /usr/bin/open "$target"
     exit 1
 fi
-if ! /bin/mv "$new" "$target"; then
-    if /bin/mv "$old" "$target"; then
+if ! move_bundle "$new" "$target"; then
+    if move_bundle "$old" "$target"; then
         finish error "The new version couldn't be moved into place, so the previous version was kept."
-        /bin/rm -rf "$staging"
+        discard_unused_stage
         /usr/bin/open "$target"
     else
         finish error "The update failed and the previous version couldn't be put back. It's in $old."
     fi
     exit 1
 fi
+# The new process may read the result before open returns.
 finish ok "$version"
-/bin/rm -rf "$staging"
-/usr/bin/open "$target"
+if /usr/bin/open "$target"; then
+    /bin/rm -rf "$staging"
+    exit 0
+fi
+if move_bundle "$target" "$new" && move_bundle "$old" "$target"; then
+    finish error "macOS couldn't open the update. The previous version was restored."
+    # Only the failed replacement remains. Let normal stale-stage cleanup remove it.
+    /bin/rmdir "$staging/keep"
+    if ! /usr/bin/open "$target"; then
+        finish error "macOS couldn't open either version. The previous version is back at $target."
+    fi
+else
+    finish error "macOS couldn't open the update or restore the previous version. Recover it from $old."
+fi
+exit 1
 """
 
 

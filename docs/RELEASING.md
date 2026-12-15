@@ -68,17 +68,21 @@ with each release. Vulnerability scans are advisory coverage, not a guarantee
 against malicious or undisclosed dependency defects.
 
 On Windows, `python scripts/build-windows-app.py` creates
-`dist/windows/accessible-ha/accessible-ha.exe`. On macOS, run
-`python scripts/build-macos-app.py` to create `dist/macos/accessible-ha.app`.
-Mac builds fail if code signing or strict signature verification fails.
+`dist/windows/accessible-ha/accessible-ha.exe`. Both Mac builds create
+`dist/macos/accessible-ha.app` and require strict signature verification.
+
+- On Apple silicon, run `python scripts/build-macos-app.py` for the `arm64` ZIP.
+- On an Intel Mac, use universal2 Python. First [link OpenSSL statically into
+  cryptography](MACOS_UPDATER.md#intel-packaging-regression-found-during-release).
+  Then run `python scripts/build-macos-app.py --universal` for the `x86_64` ZIP.
+  The script combines matching Intel and Apple silicon dependencies and checks
+  both architectures in every bundled Mach-O file.
+
 Build scripts include application notices and dependency licence metadata,
 including cryptography's Apache/BSD licence texts.
 They also copy the pinned CPython licence and third-party notices. Update those
 files when changing `.python-version`, and inspect the final archives for native
 dependency notices and any corresponding-source requirements.
-
-Intel builds link OpenSSL statically into `cryptography`. See the
-[Intel build command](MACOS_UPDATER.md#intel-packaging-regression-found-during-release) for local builds.
 
 ## Mac signing and notarisation
 
@@ -99,9 +103,9 @@ for recovery. New releases only use Developer ID.
 
 For a local Developer ID build, set `APPLE_TEAM_ID` and
 `MACOS_CODESIGN_IDENTITY` on the Mac. Use the full identity name or its
-fingerprint from `security find-identity -v -p codesigning`. Build with
-`python scripts/build-macos-app.py` or sign an existing, reviewed bundle with
-the following command. Signing requests secure timestamps from Apple.
+fingerprint from `security find-identity -v -p codesigning`. Use the build
+command for your Mac above or sign an existing, reviewed bundle with the
+following command. Signing requests secure timestamps from Apple.
 It doesn't submit the app for notarisation.
 
 ```sh
@@ -123,13 +127,16 @@ It doesn't submit the app for notarisation.
    the run summary, separate from the submission digest and the GitHub
    artefact wrapper.
 5. Extract each Developer ID ZIP with `ditto` and check the app on a Mac.
-   Check that the signature belongs to the expected team. Run the app on
-   both architectures and test permissions, saved credentials, VoiceOver,
-   shutdown and the [update paths](MACOS_UPDATER.md#testing-a-release).
+   Check the team, hardened runtime and architectures. The `arm64` ZIP must
+   contain only `arm64`. The `x86_64` ZIP must contain both `x86_64` and
+   `arm64` with `LSRequiresNativeExecution` set to true in `Contents/Info.plist`.
+   Launch both downloads on Apple silicon and the universal one on Intel.
+   Check shutdown and the [update paths](MACOS_UPDATER.md#testing-a-release).
    Keep the commit, run IDs, package digests and actual test results.
 
 ```sh
-codesign --verify --deep --strict accessible-ha.app
+lipo -archs accessible-ha.app/Contents/MacOS/accessible-ha
+codesign --verify --deep --strict --all-architectures accessible-ha.app
 codesign --display --verbose=4 accessible-ha.app
 xcrun stapler validate accessible-ha.app
 spctl --assess --type execute --verbose=4 accessible-ha.app
@@ -215,5 +222,6 @@ and after the app closes. Check `Logs/Update.log` if an update fails. Keep
 unfinished transactions for manual recovery.
 
 On macOS the running app verifies the downloaded and staged bundles before
-quitting. A short script replaces the app and tries to restore the previous
-copy if the rename fails. See [Mac updater](MACOS_UPDATER.md) for details.
+quitting. The updater keeps the previous copy until macOS accepts the launch.
+If replacement or launch fails, it tries to restore and reopen the previous
+app. See [Mac recovery instructions](MACOS_UPDATER.md#troubleshooting).

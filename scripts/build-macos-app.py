@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 import argparse
+from importlib import metadata
+import platform
+import tempfile
 import os
 import plistlib
 import re
@@ -40,6 +43,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sign-only", type=Path, metavar="APP",
                         help="Sign an existing accessible-ha.app with Developer ID without building or running it.")
+    parser.add_argument("--universal", action="store_true", help="Build for Intel and Apple silicon on an Intel Mac.")
     args = parser.parse_args()
     if args.sign_only is not None:
         sign_for_distribution(args.sign_only, os.environ.get("MACOS_CODESIGN_IDENTITY", ""))
@@ -91,15 +95,81 @@ def main() -> None:
         "wx.adv",
         str(repo_root / "src" / "accessible_ha" / "app.py"),
     ]
-    subprocess.run(cmd, cwd=repo_root, check=True)
+    if args.universal:
+        build_universal(cmd, repo_root)
+    else:
+        subprocess.run(cmd, cwd=repo_root, check=True)
 
     if not app_path.exists():
         raise SystemExit(f"PyInstaller did not create {app_path}")
 
-    update_info_plist(app_path, project_version(repo_root))
+    if args.universal:
+        check_universal_bundle(app_path)
+    update_info_plist(app_path, project_version(repo_root), universal=args.universal)
     copy_notices(app_path, repo_root)
     sign_app(app_path)
     print(f"Built {app_path}")
+
+
+# The other bundled libraries already ship universal binaries. Never modify the
+# installed packages. Build from a private copy of these four distributions.
+PACKAGES = ("wxPython", "cryptography", "prismatoid", "cffi")
+
+
+def prepare_universal_packages(output: Path, arm: Path) -> None:
+    if platform.system() != "Darwin" or platform.machine() != "x86_64":
+        raise SystemExit("Use the Intel build environment for the universal download.")
+    output.mkdir()
+    for name in PACKAGES:
+        package = metadata.distribution(name)
+        matches = list(metadata.distributions(name=name, path=[str(arm)]))
+        if len(matches) != 1 or matches[0].version != package.version:
+            raise SystemExit(f"Expected the Apple silicon wheel for {name} {package.version}.")
+        count = 0
+        for entry in package.files or ():
+            relative = Path(entry)
+            if relative.is_absolute() or ".." in relative.parts or "__pycache__" in relative.parts:
+                continue  # Skip console scripts outside site-packages and local bytecode.
+            src = Path(package.locate_file(entry))
+            dest = output / relative
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if src.suffix not in (".so", ".dylib"):
+                shutil.copy2(src, dest)
+                continue
+            counterpart = arm / relative
+            subprocess.run(["/usr/bin/lipo", "-create", "-arch", "x86_64", str(src),
+                            "-arch", "arm64", str(counterpart), "-output", str(dest)], check=True)
+            count += 1
+        if not count:
+            raise SystemExit(f"No native files found for {name}.")
+        print(f"{name} {package.version}: combined {count} binaries")
+
+
+def check_universal_bundle(app: Path) -> None:
+    # PyInstaller checks extension modules. Include all their dependencies too.
+    found = 0
+    for path in app.rglob("*"):
+        if not path.is_symlink() and path.is_file() and is_mach_o(path):
+            result = subprocess.run(["/usr/bin/lipo", "-archs", str(path)], check=True, capture_output=True, text=True)
+            if set(result.stdout.split()) != {"arm64", "x86_64"}:
+                raise SystemExit(f"Missing a processor in {path}: {result.stdout.strip()}")
+            found += 1
+    if not found:
+        raise SystemExit("No Mach-O files found.")
+    print(f"Verified both architectures in {found} Mach-O files.")
+
+
+def build_universal(cmd: list[str], repo_root: Path) -> None:
+    # Use the same versions as the tested Intel environment, including cffi.
+    with tempfile.TemporaryDirectory() as folder:
+        arm = Path(folder) / "arm64"
+        versions = [f"{name}=={metadata.version(name)}" for name in PACKAGES]
+        subprocess.run([sys.executable, "-m", "pip", "install", "--no-deps", "--only-binary=:all:",
+                        "--platform", "macosx_12_0_arm64", "--target", str(arm), *versions], check=True)
+        combined = Path(folder) / "universal"
+        prepare_universal_packages(combined, arm)
+        subprocess.run([*cmd[:-1], "--target-architecture", "universal2", cmd[-1]], cwd=repo_root,
+                       env={**os.environ, "PYTHONPATH": str(combined)}, check=True)
 
 
 def project_version(repo_root: Path) -> str:
@@ -110,7 +180,7 @@ def project_version(repo_root: Path) -> str:
     return pyproject["project"]["version"]
 
 
-def update_info_plist(app_path: Path, version: str) -> None:
+def update_info_plist(app_path: Path, version: str, *, universal: bool = False) -> None:
     plist_path = app_path / "Contents" / "Info.plist"
     with plist_path.open("rb") as file:
         plist = plistlib.load(file)
@@ -130,6 +200,11 @@ def update_info_plist(app_path: Path, version: str) -> None:
             "NSHumanReadableCopyright": "Copyright (c) 2026 Kieran Little.",
         }
     )
+
+    if universal:
+        # Older Intel copies on Apple silicon request the x86_64 download.
+        # Launch the native slice even if the old copy ran under Rosetta.
+        plist["LSRequiresNativeExecution"] = True
 
     with plist_path.open("wb") as file:
         plistlib.dump(plist, file)

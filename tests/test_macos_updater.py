@@ -331,10 +331,10 @@ def test_unfinished_mac_swap_is_never_cleaned_up(tmp_path, monkeypatch):
     assert (unfinished / "previous.app").is_dir()
 
 
-def run_install_script(tmp_path, target, pid, *, staging=None):
+def run_install_script(tmp_path, target, pid, *, staging=None, opener="return 0"):
     staging = staging or tmp_path / ".accessible-ha-update-test"
     result = tmp_path / "result.txt"
-    script = macos_update.INSTALL_SCRIPT.replace("/usr/bin/open", "/usr/bin/true")
+    script = f"test_open() {{\n{opener}\n}}\n" + macos_update.INSTALL_SCRIPT.replace("/usr/bin/open", "test_open")
     subprocess.run(["/bin/sh", "-c", script, "test", str(pid), str(target), str(staging), "99.0.0",
                     str(result)], check=False, timeout=30)
     return macos_update.take_install_result(result)
@@ -353,6 +353,46 @@ def test_install_script_swaps_bundles_and_removes_the_old_one(tmp_path):
     assert run_install_script(tmp_path, target, finished.pid) == (True, "99.0.0")
     assert plistlib.loads((target / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"] == "99.0.0"
     assert not staging.exists()
+
+
+@posix_only
+@pytest.mark.parametrize("reopen", [True, False])
+def test_failed_open_restores_the_previous_app_and_attempts_to_reopen_it(tmp_path, reopen):
+    target = make_bundle(tmp_path / "Installed with spaces.app", __version__)
+    staging = tmp_path / ".accessible-ha-update-test"
+    make_bundle(staging / "new.app")
+    opener = """
+        [ "$1" = "$target" ] && [ -d "$target" ] || exit 2
+        if [ ! -f "$result.first" ]; then
+            [ -d "$old" ] && [ -d "$staging/keep" ] || exit 2
+            /bin/cp "$result" "$result.first"
+            return 1
+        fi
+        /bin/cp "$result" "$result.retry"
+    """ + ("return 0" if reopen else "return 1")
+    installed, reason = run_install_script(tmp_path, target, 2147483647, opener=opener)
+    assert not installed
+    assert (tmp_path / "result.txt.first").read_text() == "ok\n99.0.0\n"
+    assert "previous version was restored" in (tmp_path / "result.txt.retry").read_text()
+    assert ("previous version was restored" if reopen else "couldn't open either version") in reason
+    assert plistlib.loads((target / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"] == __version__
+    assert (staging / "new.app").is_dir() and not (staging / "keep").exists()
+
+
+@posix_only
+def test_blocked_rollback_keeps_a_recoverable_backup(tmp_path, mac_platform):
+    target = make_bundle(tmp_path / "accessible-ha.app", "0.1.0")
+    staging = tmp_path / ".accessible-ha-update-test"
+    make_bundle(staging / "new.app")
+    installed, reason = run_install_script(tmp_path, target, 2147483647, opener='/bin/mkdir "$new" && return 1')
+    backup = staging / "previous.app"
+    assert not installed and str(backup) in reason
+    assert not list((staging / "new.app").iterdir())  # No app nested inside the occupied directory.
+    assert plistlib.loads((target / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"] == "99.0.0"
+    (staging / "new.app").rmdir()
+    os.utime(staging, (0, 0))
+    updater.remove_old_versions(target)
+    assert plistlib.loads((backup / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"] == "0.1.0"
 
 
 @posix_only

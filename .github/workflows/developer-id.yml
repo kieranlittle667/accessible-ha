@@ -40,7 +40,11 @@ jobs:
           python -m pytest -q --tb=short
           python -m pip_audit --skip-editable
           python -m bandit -r src scripts -lll
-          python scripts/build-macos-app.py
+          if [[ $(uname -m) == x86_64 ]]; then
+            python scripts/build-macos-app.py --universal
+          else
+            python scripts/build-macos-app.py
+          fi
           python scripts/smoke-build.py dist/macos/accessible-ha.app/Contents/MacOS/accessible-ha
       - name: Preserve the bundle structure
         run: ditto -c -k --keepParent dist/macos/accessible-ha.app candidate.zip
@@ -139,7 +143,7 @@ jobs:
             echo "### Review $file for Apple notarisation"
             echo "Commit $GITHUB_SHA, team 2C88QC6Q3G"
             echo
-            echo "SHA-256 `$digest`"
+            printf 'SHA-256 `%s`\n' "$digest"
             echo
             echo "Download review-before-notarisation-${{ matrix.arch }}. Approve macos-notarisation only after checking this exact file and destination."
           } >> "$GITHUB_STEP_SUMMARY"
@@ -160,6 +164,9 @@ jobs:
         include:
           - runner: macos-15
             arch: arm64
+          # A copy running under Rosetta requests the Intel filename.
+          - runner: macos-15
+            arch: x86_64
           - runner: macos-15-intel
             arch: x86_64
     timeout-minutes: 15
@@ -183,7 +190,12 @@ jobs:
           printf '%s  %s\n' "$EXPECTED" "$name.zip" | shasum -a 256 -c -
           ditto -x -k "$name.zip" check
           app=check/accessible-ha.app
-          codesign --verify --deep --strict "$app"
+          codesign --verify --deep --strict --all-architectures "$app"
+          if [[ ${{ matrix.arch }} == x86_64 ]]; then
+            [[ $(plutil -extract LSRequiresNativeExecution raw "$app/Contents/Info.plist") == true ]]
+            slices=$(lipo -archs "$app/Contents/MacOS/accessible-ha")
+            [[ "$slices" == "x86_64 arm64" || "$slices" == "arm64 x86_64" ]]
+          fi
           /usr/bin/python3 -I -S "$GITHUB_WORKSPACE/scripts/smoke-build.py" "$app/Contents/MacOS/accessible-ha"
 
   notarise:
@@ -263,7 +275,12 @@ jobs:
           xcrun stapler validate "$app"
           codesign --verify --deep --strict --all-architectures "$app"
           codesign --verify --strict -R="$requirement and identifier \"com.kieranlittle.accessible-ha\"" "$app"
-          [[ $(lipo -archs "$app/Contents/MacOS/accessible-ha") == ${{ matrix.arch }} ]]
+          slices=$(lipo -archs "$app/Contents/MacOS/accessible-ha")
+          if [[ ${{ matrix.arch }} == x86_64 ]]; then
+            [[ "$slices" == "x86_64 arm64" || "$slices" == "arm64 x86_64" ]]
+          else
+            [[ "$slices" == arm64 ]]
+          fi
           syspolicy_check distribution "$app"
           spctl --assess --type execute --verbose=2 "$app"
           cd "$RUNNER_TEMP/final"

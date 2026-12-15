@@ -165,3 +165,41 @@ def test_signing_rejects_external_link(signing_case):
     with pytest.raises(SystemExit, match="outside"):
         module.sign_for_distribution(app, FINGERPRINT)
     assert run.call_count == 1
+
+
+def test_universal_app_requires_native_launch(tmp_path):
+    module = load_build_script()
+    app = tmp_path / "accessible-ha.app"
+    (app / "Contents").mkdir(parents=True)
+    info = app / "Contents/Info.plist"
+    info.write_bytes(plistlib.dumps({}))
+    module.update_info_plist(app, "1.2.3")
+    assert "LSRequiresNativeExecution" not in plistlib.loads(info.read_bytes())
+    module.update_info_plist(app, "1.2.3", universal=True)
+    assert plistlib.loads(info.read_bytes())["LSRequiresNativeExecution"] is True
+
+
+def test_universal_check_includes_nested_libraries(tmp_path, monkeypatch):
+    module = load_build_script()
+    library = tmp_path / "Python.framework/Versions/3.14/Python"
+    library.parent.mkdir(parents=True)
+    library.write_bytes(bytes.fromhex("cafebabe"))
+    (tmp_path / "data").write_text("text")
+    command = Mock()
+    monkeypatch.setattr(module.subprocess, "run", command)
+    command.return_value.stdout = "x86_64 arm64"
+    module.check_universal_bundle(tmp_path)
+    command.assert_called_once_with(["/usr/bin/lipo", "-archs", str(library)], check=True, capture_output=True, text=True)
+    command.return_value.stdout = "arm64"
+    with pytest.raises(SystemExit, match="Missing a processor"):
+        module.check_universal_bundle(tmp_path)
+
+
+def test_universal_build_refuses_mismatched_versions(tmp_path, monkeypatch):
+    module = load_build_script()
+    monkeypatch.setattr(module.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(module.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(module.metadata, "distribution", lambda name: Mock(version="1"))
+    monkeypatch.setattr(module.metadata, "distributions", lambda **kw: [Mock(version="2")])
+    with pytest.raises(SystemExit, match="Apple silicon wheel"):
+        module.prepare_universal_packages(tmp_path / "out", tmp_path / "arm64")

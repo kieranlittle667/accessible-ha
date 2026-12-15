@@ -36,6 +36,8 @@ Download the package for your computer from the [latest release](https://github.
 2. Quit any running copy of accessible-ha. Open the ZIP in Finder and move `accessible-ha.app` to Applications, or to your own Applications folder if you can't write to the system folder.
 3. Open the app from there. macOS may ask for Local Network or Keychain access again when the signing identity changes.
 
+From 0.4.7, the Intel download also runs natively on Apple silicon. If you're using an older Intel copy on an Apple silicon Mac, you can update as usual without switching downloads.
+
 ### Linux
 
 Download `accessible-ha-Linux-x86_64.tar.gz` and unpack it anywhere you can write to. Run `accessible-ha` from the unpacked `accessible-ha` folder. To add it to your application menu, copy `accessible-ha.desktop` to `~/.local/share/applications` and set its `Exec` line to the full path of the `accessible-ha` program.
@@ -214,15 +216,15 @@ Open Help > Check for updates, or press Shift+F1. Help > Version history opens t
 
 On Linux, updates are manual. Help > Check for updates tells you when a new version is out and opens the release page. Download the new tarball and unpack it over your current copy.
 
-On Windows, the previous version is deleted once the new one has started. On Mac, it's deleted as soon as the new one is in place. On Windows, only the `Backups`, `Config`, `Logs` and `Settings` folders inside the app folder are carried over, so keep your own files elsewhere.
+On Windows, the previous version is deleted once the new one has started. Only the `Backups`, `Config`, `Logs` and `Settings` folders inside the app folder are carried over, so keep your own files elsewhere.
 
 Packaged versions from 0.2.3 require signed update metadata and matching package hashes. If using an older version, manually install a current trusted release rather than relying on its old updater.
 
 On Windows you can leave a File Explorer window open on the app folder while updating. Close any other copy of accessible-ha running from that folder first. If an update can't be installed, your current version opens again.
 
-Mac releases from 0.4.7 use Developer ID. Use **Help > Check for updates** as usual. If an older copy can't install an update, quit it and [install the latest Mac package](#macos).
+Keep the Mac app in Applications or your own Applications folder so it can update itself. Mac releases from 0.4.7 use Developer ID. If an older copy can't update or asks for Apple developer tools, quit it and [install the latest Mac package](#macos).
 
-On Mac, the update is downloaded and checked while accessible-ha is still open. It then closes, the new version is put in place and opens, and it tells you which version you now have. Keep the app in Applications or your own Applications folder: a copy on a disk image, or one macOS is running from a temporary location, can't update itself. See [Mac updater notes](MACOS_UPDATER.md) if an update fails.
+On Mac, accessible-ha checks the download before it quits. From 0.4.7, if macOS refuses to open an update, the updater tries to restore and reopen your previous version. See [Mac recovery instructions](MACOS_UPDATER.md#troubleshooting) if neither version opens.
 
 ## Troubleshooting and reporting problems
 
