@@ -37,6 +37,7 @@ from accessible_ha.updater import (
     parse_version,
     release_asset,
     start_self_update,
+    take_macos_update_result,
     update_release_notes,
 )
 
@@ -1447,6 +1448,19 @@ class MainFrame(wx.Frame):
         self._request_auto_refresh(queue_if_busy=True)
         self.item_list.SetFocus()
 
+    def report_last_update(self) -> None:
+        """Say how an update installed while the app was closed went."""
+        outcome = take_macos_update_result()
+        if outcome is None:
+            return
+        installed, detail = outcome
+        if installed:
+            message = f"accessible-ha was updated to version {detail}."
+            self.status_bar.SetStatusText(message)
+            self.announce_after_focus(message)
+        else:
+            wx.MessageBox(detail, "The update wasn't installed", wx.OK | wx.ICON_ERROR, self)
+
     def start_automatic_update_checks(self) -> None:
         """Schedule the same silent-unless-available checks used by the reference apps."""
         self.update_check_timer.Stop()
@@ -1570,9 +1584,17 @@ class MainFrame(wx.Frame):
                 self,
             )
             return
+        if platform.system() == "Darwin":
+            plan = ("accessible-ha will download and verify the update, then close, install it and open "
+                    "again. Your settings and saved credentials will be kept.")
+            progress = "Downloading and verifying the update..."
+        else:
+            plan = ("accessible-ha will verify the release signature, close, download and verify the package, "
+                    "replace its application files, and restart. Your settings and saved credentials will be kept.")
+            progress = "Verifying the signed update and preparing the updater..."
         confirmation = wx.MessageDialog(
             self,
-            "accessible-ha will verify the release signature, close, download and verify the package, replace its application files, and restart. Your settings and saved credentials will be kept.\n\nDo you want to continue?",
+            plan + "\n\nDo you want to continue?",
             "Download and install",
             wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
         )
@@ -1583,7 +1605,7 @@ class MainFrame(wx.Frame):
         try:
             from accessible_ha.gui.network_task import run_network_task
             if not run_network_task(self, lambda: start_self_update(release),
-                                    "Verifying the signed update and preparing the updater...",
+                                    progress,
                                     "Updating accessible-ha"):
                 raise RuntimeError("Automatic installation is available only in the packaged Windows or macOS app.")
         except Exception as error:
