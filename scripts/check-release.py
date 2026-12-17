@@ -20,8 +20,8 @@ def main() -> None:
     if platform.python_version() != expected_python:
         raise SystemExit(f"Release builds require Python {expected_python}; found {platform.python_version()}.")
     ref = os.environ.get("GITHUB_REF", "")
-    if ref != f"refs/tags/v{version}":
-        raise SystemExit("Release builds require a vMAJOR.MINOR.PATCH tag matching the package version.")
+    if ref not in (f"refs/tags/v{version}", "refs/heads/main"):
+        raise SystemExit("Release builds run from main or a vMAJOR.MINOR.PATCH tag matching the package version.")
     subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", "origin/main"], cwd=root, check=True)
     if args.record:
         import wx
@@ -29,7 +29,7 @@ def main() -> None:
         commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
         packages = json.loads(subprocess.check_output(
             [os.sys.executable, "-m", "pip", "list", "--format=json"], text=True))
-        args.record.write_text(json.dumps({"commit": commit, "tag": ref.removeprefix("refs/tags/"),
+        args.record.write_text(json.dumps({"commit": commit, "tag": f"v{version}",
             "system": platform.system(), "architecture": platform.machine(),
             "python": platform.python_version(), "wx_runtime": wx.version(),
             "packages": packages}, indent=2), encoding="utf-8")

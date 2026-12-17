@@ -27,6 +27,7 @@ def signer(monkeypatch):
     vault = Mock()
     vault.get_password.return_value = base64.b64encode(key.private_bytes_raw()).decode()
     monkeypatch.setattr(module, "native_vault", lambda: vault)
+    monkeypatch.delenv(module.SECRET, raising=False)
     return module, vault
 
 
@@ -77,3 +78,28 @@ def test_signing_rejects_wrong_checkout_version(tmp_path, signer):
     module, _vault = signer
     with pytest.raises(ValueError, match="checkout"):
         module.sign_release("v999.0.0", [], tmp_path / update_manifest.MANIFEST_NAME)
+
+
+def test_release_workflow_key_comes_from_the_secret(monkeypatch, signer):
+    module, vault = signer
+    monkeypatch.setenv(module.SECRET, vault.get_password.return_value)
+    vault.get_password.return_value = None
+    assert module.load_key()
+
+
+def test_wrong_secret_cannot_sign_release(monkeypatch, signer):
+    module, _vault = signer
+    monkeypatch.setenv(module.SECRET, base64.b64encode(Ed25519PrivateKey.generate().private_bytes_raw()).decode())
+    with pytest.raises(ValueError, match="does not match"):
+        module.load_key()
+
+
+def test_key_reaches_github_only_through_standard_input(monkeypatch, signer):
+    module, vault = signer
+    run = Mock()
+    monkeypatch.setattr(module.subprocess, "run", run)
+    module.copy_key_to_github()
+    command = run.call_args.args[0]
+    assert command[:3] == ["gh", "secret", "set"] and module.ENVIRONMENT in command
+    assert vault.get_password.return_value not in " ".join(command)
+    assert run.call_args.kwargs["input"] == vault.get_password.return_value
