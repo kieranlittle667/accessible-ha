@@ -37,3 +37,23 @@ def test_pinned_runtime_still_requires_main_ancestry(monkeypatch):
     module.main()
     assert run.call_args.args[0] == ['git', 'merge-base', '--is-ancestor', 'HEAD', 'origin/main']
     assert run.call_args.kwargs['check'] is True
+
+
+def test_release_workflow_runs_from_main(monkeypatch):
+    module = release_script()
+    pinned = (Path(module.__file__).resolve().parents[1] / '.python-version').read_text().strip()
+    monkeypatch.setattr(sys, 'argv', ['check-release.py'])
+    monkeypatch.setattr(module.platform, 'python_version', lambda: pinned)
+    monkeypatch.setenv('GITHUB_REF', 'refs/heads/main')
+    monkeypatch.setattr(module.subprocess, 'run', Mock())
+    module.main()
+
+
+def test_other_branches_cannot_release(monkeypatch):
+    module = release_script()
+    pinned = (Path(module.__file__).resolve().parents[1] / '.python-version').read_text().strip()
+    monkeypatch.setattr(sys, 'argv', ['check-release.py'])
+    monkeypatch.setattr(module.platform, 'python_version', lambda: pinned)
+    monkeypatch.setenv('GITHUB_REF', 'refs/heads/feature')
+    with pytest.raises(SystemExit, match='main'):
+        module.main()

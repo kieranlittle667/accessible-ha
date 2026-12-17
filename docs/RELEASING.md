@@ -2,9 +2,10 @@
 
 - [Signing keys](#signing-keys)
 - [Versions, tests and builds](#versions-tests-and-builds)
-- [Mac signing and notarisation](#mac-signing-and-notarisation)
-- [Review, sign and publish](#review-sign-and-publish)
-- [Linux](#linux)
+- [Making a release](#making-a-release)
+- [GitHub setup](#github-setup)
+- [Local Mac signing](#local-mac-signing)
+- [Signing the manifest offline](#signing-the-manifest-offline)
 - [Archive and installation checks](#archive-and-installation-checks)
 
 Windows and Mac updates require a signed Ed25519 manifest. Mac releases from
@@ -18,10 +19,12 @@ Keep the following keys separate.
 - The Developer ID Application identity signs Mac apps for distribution outside
   the Mac App Store. Back up the certificate and its private key in an encrypted
   PKCS#12 file. Store its password separately.
-- The Ed25519 key signs the final package hashes. Keep it out of GitHub Actions.
+- The Ed25519 key signs the final package hashes.
 
 The Ed25519 key lives in Windows Credential Manager under the service
-`accessible-ha-release-signing` and account `ed25519-v1`. The signing script
+`accessible-ha-release-signing` and account `ed25519-v1`, and in the
+`ACCESSIBLE_HA_SIGNING_KEY` secret of the `update-signing` environment on
+GitHub so the release workflow can sign. The signing script
 also supports macOS Keychain. The public key is in
 `src/accessible_ha/security/update_keys.py`. Its SHA-256 fingerprint is
 `ba4d1299f2ad8655f0cc9fa18919a222fcfcbc2977ef0cd037057228142845e9`.
@@ -84,55 +87,68 @@ They also copy the pinned CPython licence and third-party notices. Update those
 files when changing `.python-version`, and inspect the final archives for native
 dependency notices and any corresponding-source requirements.
 
-## Mac signing and notarisation
+## Making a release
 
-Configure the following GitHub environments. Restrict deployments to `main`,
-protect that branch and require a reviewer for each environment. Check who can
-approve the jobs. Don't bypass a required review.
+1. Raise the version in `pyproject.toml` and `src/accessible_ha/__init__.py`
+   and update version-specific build tests.
+2. Write the release notes in `docs/release-notes/<version>.md`, for example
+   `docs/release-notes/0.4.8.md`. The updater shows them before people update.
+3. Commit both to `main`.
+4. Choose **Actions, Release, Run workflow** on `main`.
+
+The workflow stops straight away if the notes are missing, the two version
+numbers differ or the version is already released. It then builds and tests
+Windows, Linux and both Mac apps, signs and notarises the Mac apps, signs the
+update manifest and publishes `v<version>` as the latest release with these
+files:
+
+- `accessible-ha-Windows-x86_64.zip`
+- `accessible-ha-macOS-arm64.zip`
+- `accessible-ha-macOS-x86_64.zip`
+- `accessible-ha-Linux-x86_64.tar.gz`
+- `accessible-ha-update.json`
+
+If a job fails, nothing is published. Fix the problem and run the workflow
+again, or use **Re-run failed jobs**. Linux updates are manual, so the
+tarball isn't in the manifest.
+
+## GitHub setup
+
+The release workflow reads its secrets from these environments. Allow only
+the `main` branch in each. They don't need reviewers.
 
 | Environment | Variables | Secrets |
 | --- | --- | --- |
 | `macos-signing` | `APPLE_TEAM_ID`, `DEVELOPER_ID_SHA1` | `DEVELOPER_ID_P12_BASE64`, `DEVELOPER_ID_P12_PASSWORD` |
 | `macos-notarisation` | `APPLE_TEAM_ID` | `NOTARY_APPLE_ID`, `NOTARY_APP_PASSWORD` |
+| `update-signing` | None | `ACCESSIBLE_HA_SIGNING_KEY` |
 
 Use `2C88QC6Q3G` for the team and the 40-character uppercase SHA-1 fingerprint
 of the runner's Developer ID Application identity. Use the encrypted PKCS#12
 export and its password for the signing secrets. For notarisation use an
-app-specific password. Keep a secure backup of the original local certificate
-for recovery. New releases only use Developer ID.
+app-specific password.
+
+To store the Ed25519 key, run this once on the Windows PC that has it. It
+checks the key against the pinned public key and hands it to GitHub CLI
+without showing it.
+
+```powershell
+python scripts/sign-release.py --copy-key-to-github
+```
+
+## Local Mac signing
 
 For a local Developer ID build, set `APPLE_TEAM_ID` and
 `MACOS_CODESIGN_IDENTITY` on the Mac. Use the full identity name or its
 fingerprint from `security find-identity -v -p codesigning`. Use the build
-command for your Mac above or sign an existing, reviewed bundle with the
-following command. Signing requests secure timestamps from Apple.
-It doesn't submit the app for notarisation.
+command for your Mac above or sign an existing bundle with the following
+command. It doesn't submit the app for notarisation.
 
 ```sh
 /usr/bin/python3 -I -S scripts/build-macos-app.py --sign-only dist/macos/accessible-ha.app
 ```
 
-1. Review the release commit on `main` and tag that exact commit. Use
-   **Release Builds** for the Windows and Linux packages. Its release check
-   requires a matching version tag and a commit on `main`.
-2. Run `developer-id.yml` manually on `main`. Check the workflow commit
-   against the tag. Stop if they differ. Review the source, dependencies,
-   build results and input packages before approving `macos-signing`.
-3. For each processor, check the signed ZIP and its SHA-256 digest in the run
-   summary. Approval of `macos-notarisation` sends that file to Apple's notary
-   service. Approve only after reviewing that exact file and destination.
-4. Download the final ZIPs from `notarised-arm64` and `notarised-x86_64`
-   in that same run. Both the submission and final ZIP use the same name.
-   Stapling changes the app. Record the SHA-256 of each **final ZIP** from
-   the run summary, separate from the submission digest and the GitHub
-   artefact wrapper.
-5. Extract each Developer ID ZIP with `ditto` and check the app on a Mac.
-   Check the team, hardened runtime and architectures. The `arm64` ZIP must
-   contain only `arm64`. The `x86_64` ZIP must contain both `x86_64` and
-   `arm64` with `LSRequiresNativeExecution` set to true in `Contents/Info.plist`.
-   Launch both downloads on Apple silicon and the universal one on Intel.
-   Check shutdown and the [update paths](MACOS_UPDATER.md#testing-a-release).
-   Keep the commit, run IDs, package digests and actual test results.
+To check a downloaded Mac app:
 
 ```sh
 lipo -archs accessible-ha.app/Contents/MacOS/accessible-ha
@@ -142,36 +158,10 @@ xcrun stapler validate accessible-ha.app
 spctl --assess --type execute --verbose=4 accessible-ha.app
 ```
 
-## Review, sign and publish
+The `arm64` ZIP contains only `arm64`. The `x86_64` ZIP contains both
+`x86_64` and `arm64`, with `LSRequiresNativeExecution` set in `Info.plist`.
 
-1. Prepare the release notes and review the files with their exact GitHub
-   destination before attaching them to the draft. Keep the Linux tarball
-   and these three ZIPs on the same draft.
-
-   - `accessible-ha-Windows-x86_64.zip`
-   - `accessible-ha-macOS-arm64.zip`
-   - `accessible-ha-macOS-x86_64.zip`
-
-2. On the trusted Windows signing computer, run the helper with the reviewed
-   40-character commit and both 64-character SHA-256 hashes of the final
-   notarised ZIPs. It needs Git, GitHub CLI signed in to github.com and the
-   Python 3.14 launcher. Replace the placeholders before running it.
-
-```powershell
-.\scripts\sign-and-publish.ps1 -Tag v0.4.7 -ExpectedCommit <commit> -Arm64SHA256 <arm64-hash> -IntelSHA256 <intel-hash>
-```
-
-3. Compare all package digests against the reviewed build outputs. The helper
-   checks the remote tag, draft and hashes, then asks for approval to sign
-   locally. It writes `accessible-ha-update.json` in a new folder under `C:\git`.
-4. Review the manifest and the draft destination. Approve the upload separately.
-   The helper refuses to overwrite an existing manifest.
-5. Check the final title, release notes, tag, destination and every attachment
-   before approving publication as the latest stable release. A change to the
-   draft, inputs or tag requires another review. Keep the packages and manifest
-   with the release records.
-
-### Signing the manifest offline
+## Signing the manifest offline
 
 For local signing only, place the three reviewed ZIPs in `dist`. Run this
 command from the checkout matching the tag. Change the version as needed.
@@ -189,13 +179,6 @@ Before expiry, publish a newer release or renew the manifest for the exact
 same reviewed files with fresh approval. The helper won't overwrite it.
 Clients reject expired metadata and equal or older versions. An untrusted
 server can still hide a release or replay a valid newer signed version.
-
-## Linux
-
-**Release Builds** produces `accessible-ha-Linux-x86_64.tar.gz`. Linux updates
-are manual. Verify the build commit and tarball before attaching it to the
-draft. The PowerShell helper includes it in the draft review and leaves it
-outside the signed manifest.
 
 ## Archive and installation checks
 

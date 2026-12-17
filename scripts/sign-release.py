@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline release signing. Private keys live in the maintainer's native vault."""
+"""Release signing. The key lives in the native vault, and in a GitHub secret for the release workflow."""
 
 from __future__ import annotations
 
@@ -8,7 +8,9 @@ import base64
 import getpass
 import hashlib
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import time
 from zipfile import ZipFile
@@ -30,6 +32,9 @@ from accessible_ha.security.update_manifest import (
 
 SERVICE = "accessible-ha-release-signing"
 ACCOUNT = "ed25519-v1"
+# Where the release workflow finds the key: this secret, in this environment.
+SECRET = "ACCESSIBLE_HA_SIGNING_KEY"
+ENVIRONMENT = "update-signing"
 
 
 def native_vault():
@@ -48,7 +53,7 @@ def fingerprint(key: Ed25519PrivateKey) -> tuple[str, str]:
 
 
 def load_key() -> Ed25519PrivateKey:
-    value = native_vault().get_password(SERVICE, ACCOUNT)
+    value = os.environ.get(SECRET) or native_vault().get_password(SERVICE, ACCOUNT)
     if not value:
         raise ValueError("No signing key in the native vault. Initialize once or import your encrypted backup.")
     key = Ed25519PrivateKey.from_private_bytes(base64.b64decode(value, validate=True))
@@ -73,6 +78,17 @@ def initialize_key() -> None:
         encoding="utf-8",
     )
     print(f"Created native-vault release key. Public fingerprint: {keyid}")
+
+
+def copy_key_to_github() -> None:
+    """Hands the vault's key to GitHub CLI without showing it."""
+    vault_key = native_vault().get_password(SERVICE, ACCOUNT)
+    if not vault_key:
+        raise ValueError("No signing key in the native vault.")
+    load_key()  # Refuses a key that doesn't match the pinned public key.
+    subprocess.run(["gh", "secret", "set", SECRET, "--env", ENVIRONMENT, "--repo", REPOSITORY],
+                   input=vault_key, text=True, check=True)
+    print(f"Copied the signing key to the {ENVIRONMENT} environment on GitHub.")
 
 
 def sign_release(tag: str, assets: list[str], output: Path, days: int = 90) -> None:
@@ -125,12 +141,16 @@ def main() -> None:
     group.add_argument("--tag")
     group.add_argument("--export-key", type=Path, help="Write a password-encrypted recovery backup")
     group.add_argument("--import-key", type=Path, help="Restore a password-encrypted recovery backup")
+    group.add_argument("--copy-key-to-github", action="store_true",
+                       help="Store the key as a secret for the release workflow")
     parser.add_argument("--asset", action="append", default=[], metavar="SYSTEM:ARCH:PATH")
     parser.add_argument("--output", type=Path, default=Path(MANIFEST_NAME))
     parser.add_argument("--valid-days", type=int, default=90)
     args = parser.parse_args()
     if args.init_key:
         initialize_key()
+    elif args.copy_key_to_github:
+        copy_key_to_github()
     elif args.export_key:
         password = getpass.getpass("New backup password (at least 16 characters): ")
         if len(password) < 16 or password != getpass.getpass("Confirm backup password: "):

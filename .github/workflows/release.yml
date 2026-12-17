@@ -1,6 +1,7 @@
-name: Mac Developer ID candidate
+name: Release
 
-# Review the signed download before approving its exact submission to Apple.
+# Builds, signs, notarises and publishes the version in pyproject.toml, with the notes in
+# docs/release-notes/<version>.md. Run it from main.
 on:
   workflow_dispatch:
 
@@ -8,7 +9,156 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  check:
+    name: Check the version and release notes
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          grep -qx "__version__ = \"$version\"" src/accessible_ha/__init__.py ||
+            { echo "pyproject.toml and src/accessible_ha/__init__.py have different versions." >&2; exit 1; }
+          notes="docs/release-notes/$version.md"
+          [[ -s $notes ]] || { echo "Write $notes first." >&2; exit 1; }
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "v$version is already released. Raise the version first." >&2
+            exit 1
+          fi
+
+  windows-app:
+    name: Windows app
+    needs: check
+    runs-on: windows-2025
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+          check-latest: true
+          cache: pip
+
+      - name: Validate release tag and main ancestry
+        run: python scripts/check-release.py
+
+      - name: Install package
+        run: |
+          python -m pip install --upgrade -c requirements-release.txt "pip==26.2.1" setuptools certifi
+          python -m pip install -c requirements-release.txt -e ".[dev,audit]"
+
+      - name: Run tests
+        run: python -m pytest -q --tb=short
+
+      - name: Check installed dependencies
+        run: python -m pip check
+
+      - name: Check dependency advisories
+        run: python -m pip_audit --skip-editable
+
+      - name: Check high-severity Python security findings
+        run: python -m bandit -r src scripts -lll
+
+      - name: Check build architecture
+        run: python -c "import platform; assert platform.machine().lower() in ('amd64', 'x86_64')"
+
+      - name: Build app
+        run: python scripts/build-windows-app.py
+
+      - name: Smoke test packaged app
+        run: python scripts/smoke-build.py dist/windows/accessible-ha/accessible-ha.exe
+
+      - name: Package app
+        shell: pwsh
+        run: Compress-Archive -Path "dist/windows/accessible-ha" -DestinationPath "dist/accessible-ha-Windows-x86_64.zip"
+
+      - name: Record build provenance
+        run: python scripts/check-release.py --record dist/build-provenance.json
+
+      - name: Upload app artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: accessible-ha-Windows
+          path: |
+            dist/accessible-ha-Windows-x86_64.zip
+            dist/build-provenance.json
+          if-no-files-found: error
+
+  linux-app:
+    name: Linux app (x86_64)
+    needs: check
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+          check-latest: true
+          cache: pip
+
+      - name: Validate release tag and main ancestry
+        run: python scripts/check-release.py
+
+      - name: Set up Linux build
+        uses: ./.github/actions/linux-setup
+
+      - name: Run tests
+        run: xvfb-run -a python -m pytest -q --tb=short
+
+      - name: Check installed dependencies
+        run: python -m pip check
+
+      - name: Check dependency advisories
+        run: python -m pip_audit --skip-editable
+
+      - name: Check high-severity Python security findings
+        run: python -m bandit -r src scripts -lll
+
+      - name: Check build architecture
+        run: python -c "import platform; assert platform.machine().lower() == 'x86_64'"
+
+      - name: Build app
+        run: python scripts/build-linux-app.py
+
+      - name: Smoke test packaged app
+        run: xvfb-run -a python scripts/smoke-build.py dist/linux/accessible-ha/accessible-ha
+
+      - name: Record build provenance
+        run: xvfb-run -a python scripts/check-release.py --record dist/build-provenance.json
+
+      - name: Upload app artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: accessible-ha-Linux
+          path: |
+            dist/linux/accessible-ha-Linux-x86_64.tar.gz
+            dist/build-provenance.json
+          if-no-files-found: error
+
+  mac-build:
+    name: Mac app
+    needs: check
     if: github.ref == 'refs/heads/main'
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -55,8 +205,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  sign:
-    needs: build
+  mac-sign:
+    name: Sign Mac app
+    needs: mac-build
     if: github.ref == 'refs/heads/main'
     environment: macos-signing
     outputs:
@@ -140,22 +291,21 @@ jobs:
           digest=$(shasum -a 256 "$file" | cut -d' ' -f1)
           echo "${{ matrix.arch }}=$digest" >> "$GITHUB_OUTPUT"
           {
-            echo "### Review $file for Apple notarisation"
+            echo "### Signed $file"
             echo "Commit $GITHUB_SHA, team 2C88QC6Q3G"
             echo
             printf 'SHA-256 `%s`\n' "$digest"
-            echo
-            echo "Download review-before-notarisation-${{ matrix.arch }}. Approve macos-notarisation only after checking this exact file and destination."
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: review-before-notarisation-${{ matrix.arch }}
+          name: mac-signed-${{ matrix.arch }}
           path: ${{ runner.temp }}/signed/accessible-ha-macOS-${{ matrix.arch }}.zip
           if-no-files-found: error
           retention-days: 7
 
-  test-signed:
-    needs: sign
+  mac-test:
+    name: Test signed Mac app
+    needs: mac-sign
     if: github.ref == 'refs/heads/main'
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -177,11 +327,11 @@ jobs:
           sparse-checkout: scripts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: review-before-notarisation-${{ matrix.arch }}
+          name: mac-signed-${{ matrix.arch }}
           path: ${{ runner.temp }}/signed
       - name: Test the signed download without signing credentials
         env:
-          EXPECTED: ${{ needs.sign.outputs[matrix.arch] }}
+          EXPECTED: ${{ needs.mac-sign.outputs[matrix.arch] }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/signed"
@@ -198,8 +348,9 @@ jobs:
           fi
           /usr/bin/python3 -I -S "$GITHUB_WORKSPACE/scripts/smoke-build.py" "$app/Contents/MacOS/accessible-ha"
 
-  notarise:
-    needs: [sign, test-signed]
+  mac-notarise:
+    name: Notarise Mac app
+    needs: [mac-sign, mac-test]
     if: github.ref == 'refs/heads/main'
     environment: macos-notarisation
     runs-on: ${{ matrix.runner }}
@@ -214,22 +365,18 @@ jobs:
     timeout-minutes: 210
     env:
       FILE: accessible-ha-macOS-${{ matrix.arch }}.zip
-      EXPECTED: ${{ needs.sign.outputs[matrix.arch] }}
+      EXPECTED: ${{ needs.mac-sign.outputs[matrix.arch] }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: review-before-notarisation-${{ matrix.arch }}
+          name: mac-signed-${{ matrix.arch }}
           path: ${{ runner.temp }}/review
       - name: Verify the reviewed file
         run: |
           cd "$RUNNER_TEMP/review"
           [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ && -f "$FILE" && ! -L "$FILE" ]]
           printf '%s  %s\n' "$EXPECTED" "$FILE" | shasum -a 256 -c -
-          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
-            echo 'Check the previous submission ID before starting another run.' >&2
-            exit 1
-          fi
-      - name: Submit only the reviewed package to Apple
+      - name: Submit the signed package to Apple
         shell: bash
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
@@ -292,3 +439,61 @@ jobs:
           path: ${{ runner.temp }}/final/accessible-ha-macOS-${{ matrix.arch }}.zip
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    name: Sign updates and publish
+    needs: [windows-app, linux-app, mac-notarise]
+    if: github.ref == 'refs/heads/main'
+    environment: update-signing
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - run: python -m pip install -c requirements-release.txt cryptography
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/artifacts
+      - name: Collect the release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          from="$RUNNER_TEMP/artifacts"
+          mkdir dist
+          cp "$from/accessible-ha-Windows/accessible-ha-Windows-x86_64.zip" dist/
+          cp "$from/accessible-ha-Linux/linux/accessible-ha-Linux-x86_64.tar.gz" dist/
+          cp "$from/notarised-arm64/accessible-ha-macOS-arm64.zip" dist/
+          cp "$from/notarised-x86_64/accessible-ha-macOS-x86_64.zip" dist/
+      - name: Sign the update manifest
+        env:
+          ACCESSIBLE_HA_SIGNING_KEY: ${{ secrets.ACCESSIBLE_HA_SIGNING_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${ACCESSIBLE_HA_SIGNING_KEY:?Run scripts/sign-release.py --copy-key-to-github first}"
+          version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          python scripts/sign-release.py --tag "v$version" \
+            --asset Windows:x86_64:dist/accessible-ha-Windows-x86_64.zip \
+            --asset Darwin:arm64:dist/accessible-ha-macOS-arm64.zip \
+            --asset Darwin:x86_64:dist/accessible-ha-macOS-x86_64.zip \
+            --output dist/accessible-ha-update.json
+          {
+            printf '```\n'
+            sha256sum dist/*
+            printf '```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          gh release create "v$version" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "accessible-ha $version" --notes-file "docs/release-notes/$version.md"
