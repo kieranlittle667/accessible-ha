@@ -213,15 +213,15 @@ jobs:
     outputs:
       arm64: ${{ steps.review.outputs.arm64 }}
       x86_64: ${{ steps.review.outputs.x86_64 }}
-    runs-on: ${{ matrix.runner }}
+    # Signing and notarising don't run the app, so both use Intel runners, which
+    # GitHub has more of than Apple silicon ones.
+    runs-on: macos-15-intel
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-26
-            arch: arm64
-          - runner: macos-15-intel
-            arch: x86_64
+          - arch: arm64
+          - arch: x86_64
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -353,15 +353,15 @@ jobs:
     needs: [mac-sign, mac-test]
     if: github.ref == 'refs/heads/main'
     environment: macos-notarisation
-    runs-on: ${{ matrix.runner }}
+    # Signing and notarising don't run the app, so both use Intel runners, which
+    # GitHub has more of than Apple silicon ones.
+    runs-on: macos-15-intel
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-26
-            arch: arm64
-          - runner: macos-15-intel
-            arch: x86_64
+          - arch: arm64
+          - arch: x86_64
     timeout-minutes: 210
     env:
       FILE: accessible-ha-macOS-${{ matrix.arch }}.zip
