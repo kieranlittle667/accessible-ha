@@ -23,14 +23,14 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/wxpython-wheel
-        key: wxpython-wheel-${{ runner.os }}-${{ runner.arch }}-${{ steps.wx.outputs.pin }}-${{ hashFiles('.python-version') }}
+        key: wxpython-wheel-${{ runner.os }}-${{ runner.arch }}-${{ steps.wx.outputs.pin }}-${{ hashFiles('.python-version', '.github/actions/linux-setup/wx-build-constraints.txt') }}
 
     - name: Build the wxPython wheel
       if: steps.wheel-cache.outputs.cache-hit != 'true'
       shell: bash
       run: |
         python -m pip install --upgrade -c requirements-release.txt "pip==26.2.1" setuptools
-        python -m pip wheel --no-deps -c requirements-release.txt wxPython -w ~/wxpython-wheel
+        python -m pip wheel --no-deps -c requirements-release.txt --build-constraint "$GITHUB_ACTION_PATH/wx-build-constraints.txt" wxPython -w ~/wxpython-wheel
 
     - name: Save the wxPython wheel
       if: steps.wheel-cache.outputs.cache-hit != 'true'
