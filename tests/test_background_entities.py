@@ -69,6 +69,31 @@ class BackgroundViewTests(unittest.TestCase):
         frame.go_to_view(frame.view_order.index("Favourites"))
         self.assertEqual([i.entity_id for i in frame.items], ["sensor.rssi"])
 
+    def test_updates_view_lists_categorised_update_entities(self) -> None:
+        # Home Assistant gives update entities the config category if they can
+        # be installed and diagnostic otherwise.
+        attributes = {"installed_version": "1.0", "latest_version": "1.1", "supported_features": 1}
+        core = Entity("update.home_assistant_core", "Core", "on", attributes=attributes)
+        firmware = Entity("update.plug_firmware", "Plug firmware", "off")
+        hidden = Entity("update.old_addon", "Old add-on", "off")
+        client = DummyClient([core, firmware, hidden])
+        client.entity_categories = {"update.home_assistant_core": "config", "update.plug_firmware": "diagnostic"}
+        client.hidden_entity_ids = {"update.old_addon"}
+        controller = LiveEntityController(client)
+        controller.refresh()
+        frame = MainFrame(controller, MemoryConfig())
+        self.addCleanup(lambda: (frame.Destroy(), wx.Yield()))
+        frame.go_to_view(frame.view_order.index("Updates"))
+        self.assertEqual(
+            sorted(i.entity_id for i in frame.items),
+            ["update.home_assistant_core", "update.plug_firmware"],
+        )
+        self.assertEqual(frame.item_list.GetCount(), 2)
+        core_item = next(i for i in frame.items if i.entity_id == "update.home_assistant_core")
+        self.assertEqual(core_item.primary_action(), "Install update")
+        frame.go_to_view(frame.view_order.index("All entities"))
+        self.assertEqual(frame.items, [])
+
 
 if __name__ == "__main__":
     unittest.main()

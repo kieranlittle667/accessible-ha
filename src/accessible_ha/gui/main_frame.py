@@ -502,7 +502,10 @@ class MainFrame(wx.Frame):
         elif view == "All entities":
             self.items = self._visible(entities.search(self.search_query))
         elif view in self.domain_views:
-            self.items = self._visible(entities.in_domains(self.domain_views[view]))
+            domain = self.domain_views[view]
+            # Home Assistant files every update entity under config or diagnostic,
+            # so only the user's own hiding applies to the Updates view.
+            self.items = self._visible(entities.in_domains(domain), keep_categorised=domain == "update")
         else:
             try:
                 self.items = sort_activity(
@@ -531,10 +534,12 @@ class MainFrame(wx.Frame):
         self._sync_item_list(labels, selection)
         self.update_action_menu()
 
-    def _visible(self, entities: list[Entity]) -> list[Entity]:
+    def _visible(self, entities: list[Entity], keep_categorised: bool = False) -> list[Entity]:
         """Leave out hidden, diagnostic and config entities unless asked for."""
         if self.show_background_entities:
             return entities
+        if keep_categorised:
+            return [entity for entity in entities if not entity.hidden]
         return [entity for entity in entities if not entity.is_background]
 
     def on_toggle_background_entities(self, _event: wx.CommandEvent | None) -> None:

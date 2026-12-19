@@ -138,7 +138,7 @@ Select an entity, open More actions and choose **Add to favourites**. To remove 
 
 To reorder views, select a view and use Alt+Up or Alt+Down on Windows, or choose **Move selected view up** or **Move selected view down** in Navigation on Mac.
 
-Open Navigation > Settings to choose which entity-type views are shown. To include entities marked hidden, diagnostic or configuration by Home Assistant, use Navigation > Show hidden and diagnostic entities.
+Open Navigation > Settings to choose which entity-type views are shown. To include entities marked hidden, diagnostic or configuration by Home Assistant, use Navigation > Show hidden and diagnostic entities. The Updates view always lists update entities, apart from ones you've hidden yourself.
 
 ## History and calendars
 
