@@ -23,8 +23,8 @@ a fix is available.
 
 Published version 0.2.3 and later require signed update metadata and exact package hashes
 on Windows and macOS. The private Ed25519 key is kept in a native credential
-vault and in the `update-signing` environment on GitHub, which only the release
-workflow on `main` can use. There is no unsigned-install override. This
+vault and in the `update-signing` environment on GitHub, which is limited to
+workflows on `main`. There is no unsigned-install override. This
 protects update authenticity against a changed feed, URL or package, assuming
 the installed app/key, the signing computer and GitHub Actions are trusted. It does not
 make old installations safe, guarantee build integrity or prove that the feed
@@ -52,6 +52,7 @@ Native library vulnerabilities, a compromised dependency/build system, signing
 key theft and malicious authorised HA actions remain relevant threats.
 
 The [30 September audit](docs/SECURITY_AUDIT_2026-09-30.md) covers version 0.2.3,
-before the repository became public. The [earlier audit](docs/SECURITY_AUDIT_2026-09-14.md) covers the signed-updater changes.
+before the repository became public. The [earlier audit](docs/SECURITY_AUDIT_2026-09-14.md)
+covers the signed-updater changes.
 These are code review and test reports, not independent certification or a
 promise of zero bugs.
