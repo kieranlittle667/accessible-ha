@@ -60,5 +60,5 @@ metadata through recursive collection. These carry the licence files provided
 by those packages. A dependency inventory is still needed to check native
 components whose notices or source obligations aren't covered by wheel metadata.
 
-Releases before 0.2.4 and the DLLs in Git history don't include all of these
-notices.
+Releases before 0.2.4 don't include all of these notices. The Windows downloads
+for 0.1.0 to 0.1.8 have been removed.
