@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 import platform
+import sysconfig
 import re
 import time
 
@@ -36,8 +37,17 @@ def strict_version(value: str) -> tuple[int, int, int]:
     return tuple(int(part) for part in value.split("."))
 
 
+def _running_machine() -> str:
+    # Windows on ARM runs the x64 app but reports the computer's own processor,
+    # so ask what this Python was built for.
+    built_for = sysconfig.get_platform()
+    if platform.system() == "Windows" and built_for.startswith("win-"):
+        return built_for.removeprefix("win-")
+    return platform.machine()
+
+
 def architecture(machine: str | None = None) -> str:
-    machine = (machine or platform.machine()).lower()
+    machine = (machine or _running_machine()).lower()
     aliases = {"amd64": "x86_64", "x86_64": "x86_64", "arm64": "arm64", "aarch64": "arm64"}
     if machine not in aliases:
         raise ValueError("Signed updates are not available for this CPU architecture.")

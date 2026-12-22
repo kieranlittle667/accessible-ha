@@ -232,7 +232,16 @@ def _helper_parent() -> Path:
     return Path(tempfile.gettempdir()).resolve()
 
 
-def start_self_update(release: Release) -> bool:
+class UpdateCancelled(Exception):
+    """The update was cancelled before anything was installed."""
+
+
+def _stop_if_cancelled(cancelled: threading.Event | None) -> None:
+    if cancelled is not None and cancelled.is_set():
+        raise UpdateCancelled("Update cancelled. Nothing was installed.")
+
+
+def start_self_update(release: Release, cancelled: threading.Event | None = None) -> bool:
     """Authenticate metadata before closing the app or copying the helper."""
     target = installation_root()
     if target is None or platform.system() not in {"Windows", "Darwin"}:
@@ -248,8 +257,9 @@ def start_self_update(release: Release) -> bool:
     verify_manifest(manifest, expected_tag=release.tag)
     _validate_installation(target)
     if platform.system() == "Darwin":
-        _prepare_macos_update(manifest, target)
+        _prepare_macos_update(manifest, target, cancelled)
         return True
+    _stop_if_cancelled(cancelled)
     helper_root = Path(tempfile.mkdtemp(prefix="AccessibleHAUpdater-", dir=_helper_parent()))
     helper_app = helper_root / "app"
     shutil.copytree(target, helper_app)
@@ -262,9 +272,13 @@ def start_self_update(release: Release) -> bool:
     environment = os.environ.copy()
     environment["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     try:
+        _stop_if_cancelled(cancelled)
         process = subprocess.Popen([str(helper_executable), "--apply-update"], cwd=helper_app,
                                    close_fds=True, env=environment)
         _wait_for_helper_ready(process, helper_root)
+        if cancelled is not None and cancelled.is_set():
+            process.terminate()  # It would install the update once this app is closed.
+            _stop_if_cancelled(cancelled)
     except BaseException:
         _mark_helper_finished(helper_root)
         raise
@@ -279,7 +293,9 @@ def _mark_helper_finished(helper_root: Path) -> None:
         pass
 
 
-def _prepare_macos_update(manifest: bytes, target: Path) -> None:
+def _prepare_macos_update(
+    manifest: bytes, target: Path, cancelled: threading.Event | None = None,
+) -> None:
     """Download, check and stage the new app while this one is still open.
 
     Once that has all worked, a small script waits for this app to quit, swaps the
@@ -297,6 +313,7 @@ def _prepare_macos_update(manifest: bytes, target: Path) -> None:
         staging = Path(tempfile.mkdtemp(prefix=".accessible-ha-update-", dir=target.parent))
         macos_update.copy_bundle(source, staging / "new.app", expected_version=version,
                                  requirement=requirement)
+        _stop_if_cancelled(cancelled)
         _write_update_log(target, f"Update {update.tag} downloaded and checked. Installing it once accessible-ha closes.")
         macos_update.start_installer(target, staging, version, os.getpid(),
                                      _macos_result_path(), _macos_log_root() / "Update.log")
