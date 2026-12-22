@@ -1262,9 +1262,12 @@ class MainFrame(wx.Frame):
             self._save_hidden_domains()
             self.global_hotkey_text = dialog.hotkey()
             self.config.Write(GLOBAL_HOTKEY_KEY, self.global_hotkey_text)
-            self.config.Write(UPDATE_CHECK_FREQUENCY_KEY, dialog.update_frequency())
+            frequency = dialog.update_frequency()
+            frequency_changed = frequency != self.config.Read(UPDATE_CHECK_FREQUENCY_KEY, "Startup")
+            self.config.Write(UPDATE_CHECK_FREQUENCY_KEY, frequency)
             self.config.Flush()
-            self.start_automatic_update_checks()
+            if frequency_changed:
+                self.start_automatic_update_checks()
             self.rebuild_view_list(self.current_view())
             self.refresh_views()
             self.status_bar.SetStatusText(f"Settings saved. {self._apply_global_hotkey(self.global_hotkey_text)}")
@@ -1496,12 +1499,17 @@ class MainFrame(wx.Frame):
     def _begin_update_check(self, manual: bool) -> None:
         if self.update_check_in_progress or self.closing:
             if manual:
-                self.status_bar.SetStatusText("An update check is already running.")
+                self._report_running_update_check()
             return
         self.update_check_in_progress = True
         if manual:
             self.status_bar.SetStatusText("Checking GitHub for updates...")
         threading.Thread(target=self._update_check_worker, args=(manual,), daemon=True).start()
+
+    def _report_running_update_check(self) -> None:
+        message = "An update check is already running."
+        self.status_bar.SetStatusText(message)
+        self.announce_after_focus(message)
 
     def _update_check_worker(self, manual: bool) -> None:
         releases = None
@@ -1516,9 +1524,10 @@ class MainFrame(wx.Frame):
         self.update_check_in_progress = False
         if self.closing:
             return
-        self.config.Write(LAST_UPDATE_CHECK_KEY, datetime.now(timezone.utc).isoformat())
-        self.config.Flush()
-        if error is not None:
+        if error is None:
+            self.config.Write(LAST_UPDATE_CHECK_KEY, datetime.now(timezone.utc).isoformat())
+            self.config.Flush()
+        else:
             if manual:
                 wx.MessageBox(
                     f"Could not check for updates. GitHub releases may be unavailable, or the network request failed.\n\n{error}",
@@ -1607,12 +1616,18 @@ class MainFrame(wx.Frame):
         confirmation.Destroy()
         if not confirmed:
             return
+        from accessible_ha.gui.network_task import NetworkTaskCancelled, run_network_task
+
+        cancelled = threading.Event()
         try:
-            from accessible_ha.gui.network_task import run_network_task
-            if not run_network_task(self, lambda: start_self_update(release),
-                                    progress,
-                                    "Updating accessible-ha"):
+            if not run_network_task(self, lambda: start_self_update(release, cancelled), progress,
+                                    "Updating accessible-ha", cancelled=cancelled,
+                                    cancel_message="Update cancelled. Nothing was installed."):
                 raise RuntimeError("Automatic installation is available only in the packaged Windows or macOS app.")
+        except NetworkTaskCancelled as error:
+            self.status_bar.SetStatusText(str(error))
+            self.announce_after_focus(str(error))
+            return
         except Exception as error:
             wx.MessageBox(str(error), "Could not start updater", wx.OK | wx.ICON_ERROR, self)
             return
@@ -1620,7 +1635,7 @@ class MainFrame(wx.Frame):
 
     def on_version_history(self, _event: wx.CommandEvent | None) -> None:
         if self.update_check_in_progress:
-            self.status_bar.SetStatusText("An update check is already running.")
+            self._report_running_update_check()
             return
         self.update_check_in_progress = True
         self.status_bar.SetStatusText("Loading version history from GitHub...")
