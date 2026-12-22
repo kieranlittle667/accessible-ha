@@ -63,7 +63,8 @@ class Entity:
         brightness = self.attributes.get("brightness")
         if self.domain != "light" or not isinstance(brightness, (int, float)):
             return None
-        return round(float(brightness) / 255 * 100)
+        # The dimmest settings round to 0, which would read as off.
+        return max(1, round(float(brightness) / 255 * 100)) if brightness else 0
 
     def set_brightness_percentage(self, percentage: int) -> None:
         if self.domain != "light":
@@ -267,7 +268,8 @@ class Entity:
                     str(a.get("temperature_unit") or "degrees")))
             choice("Set operation mode", "Operation mode", "operation_list", a.get("operation_mode"))
         elif self.domain in {"text", "input_text"}:
-            controls.append(AdjustableControl("Set text", "Text", "text", self.state))
+            text = "" if self.state == "unknown" else self.state
+            controls.append(AdjustableControl("Set text", "Text", "text", text))
         elif self.domain == "alarm_control_panel" and self._alarm_needs_code():
             if self.state.startswith("armed") or self.state in {"triggered", "pending", "arming"}:
                 controls.append(AdjustableControl("Disarm", "Code", "code", ""))
@@ -285,8 +287,11 @@ class Entity:
     def _additional_actions(self) -> list[str] | None:
         """Actions for domains without a dedicated branch in available_actions."""
         power = "Turn off" if self.state == "on" else "Turn on"
-        if self.domain in {"siren", "humidifier", "water_heater"}:
+        if self.domain in {"siren", "humidifier"}:
             return [power]
+        if self.domain == "water_heater":
+            # The state is the operation mode, such as eco, rather than on.
+            return ["Turn on" if self.state == "off" else "Turn off"] if self._has_feature(8) else []
         if self.domain == "valve":
             actions = []
             if self._has_feature(1):
@@ -868,11 +873,20 @@ def calendar_event_lines(events: list[dict[str, Any]]) -> list[str]:
                 try:
                     finish = datetime.fromisoformat(end.replace("Z", "+00:00"))
                     finish = finish.astimezone() if finish.tzinfo else finish
-                    text += f" to {finish:%H:%M}"
+                    same_day = finish.date() == local.date()
+                    text += f" to {finish:%H:%M}" if same_day else f" to {finish:%a %d %b %H:%M}"
                 except ValueError:
                     pass
         else:
-            text = f"{when:%a %d %b}, all day"
+            text = f"{when:%a %d %b}"
+            try:
+                # An all-day event ends on the day after its last one.
+                last = datetime.fromisoformat(str(end)) - timedelta(days=1)
+                if last > when:
+                    text += f" to {last:%a %d %b}"
+            except (TypeError, ValueError):
+                pass
+            text += ", all day"
         line = f"{text}: {summary}"
         if event.get("location"):
             line += f", at {event['location']}"

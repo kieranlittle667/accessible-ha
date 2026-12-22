@@ -383,7 +383,7 @@ class LiveAdministrationController:
         try:
             validation = client.websocket_command(validate_config_parts(1, **parts))
         except HomeAssistantRequestError as error:
-            if "not a valid option" not in str(error):
+            if not any(text in str(error) for text in ("not a valid option", "extra keys not allowed")):
                 raise
             # Home Assistant older than 2024.10 only knows the singular names.
             parts = {name[:-1]: value for name, value in parts.items()}
@@ -449,12 +449,24 @@ class LiveAdministrationController:
             config_id = re.sub(r"[^a-z0-9]+", "_", name.casefold()).strip("_")
             if not config_id:
                 raise ValueError("The script name must contain letters or numbers.")
-            if self._find_entity(f"script.{config_id}") is not None:
+            if self._script_exists(config_id):
                 raise ValueError(f"A script called {config_id} already exists; choose another name.")
             body.setdefault("sequence", [])
         self.controller.client.save_ui_configuration(kind, config_id, body)
         self.controller.refresh()
         return f"{kind.capitalize()} created. {name}."
+
+    def _script_exists(self, config_id: str) -> bool:
+        """Saving to an ID that is in use replaces that script, whatever its entity is called."""
+        if self._find_entity(f"script.{config_id}") is not None:
+            return True
+        try:
+            self.controller.client.ui_configuration("script", config_id)
+        except HomeAssistantRequestError as error:
+            if "HTTP error 404" in str(error):
+                return False
+            raise
+        return True
 
     def _require_entity(self, item: AdministrationItem) -> Entity:
         entity = self._find_entity(item.item_id)

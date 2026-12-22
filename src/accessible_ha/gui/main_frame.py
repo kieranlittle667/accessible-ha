@@ -94,6 +94,7 @@ class MainFrame(wx.Frame):
         self.typeahead_target: wx.ListBox | None = None
         self.macos_context_menu = None
         self.items: list[Entity | ActivityEntry] = []
+        self._shown_list: tuple[str, str] | None = None  # view and search behind self.items
         # This internal namespace is deliberately retained for settings compatibility.
         self.config = config or self._open_config()
         self.global_hotkey_text = self.config.Read(GLOBAL_HOTKEY_KEY, "")
@@ -107,6 +108,7 @@ class MainFrame(wx.Frame):
         )
         self.action_in_progress = False
         self.connection_in_progress = False
+        self.pending_sign_in: threading.Event | None = None  # set to give up on the browser
         self.connection_lost = False
 
         self.live_subscription: LiveStateSubscription | None = None
@@ -384,7 +386,13 @@ class MainFrame(wx.Frame):
             entity.favorite = entity.entity_id in self.favourite_entity_ids
 
     def _save_view_order(self) -> None:
-        self.config.Write(VIEW_ORDER_KEY, "|".join(self.view_order))
+        order = list(self.view_order)
+        saved = [label for label in self.config.Read(VIEW_ORDER_KEY, "").split("|") if label]
+        # Views that are hidden or not loaded stay after the view they followed.
+        for index, label in enumerate(saved):
+            if label not in order:
+                order.insert(order.index(saved[index - 1]) + 1 if index else 0, label)
+        self.config.Write(VIEW_ORDER_KEY, "|".join(order))
         self.config.Flush()
 
     def _apply_global_hotkey(self, text: str) -> str:
@@ -418,6 +426,11 @@ class MainFrame(wx.Frame):
             self.Iconize(False)
         if not self.IsShown():
             self.Show()
+        dialog = self._open_dialog()
+        if dialog is not None:
+            # The main window is disabled, so leave focus where it was in the dialog.
+            dialog.Raise()
+            return
         self.Raise()
         wx.CallAfter(self.activate_initial_focus)
 
@@ -425,7 +438,7 @@ class MainFrame(wx.Frame):
         self.config.Write(SAVED_INSTANCE_URL_KEY, settings.base_url)
         self.config.Write(
             SAVED_ALLOW_INSECURE_LOCAL_KEY,
-            "1" if settings.base_url.startswith("http://") else "0",
+            "1" if settings.base_url.lower().startswith("http://") else "0",
         )
         self.config.Write(SAVED_CA_FILE_KEY, settings.ca_file)
         self.config.Flush()
@@ -492,9 +505,12 @@ class MainFrame(wx.Frame):
     def refresh_views(self) -> None:
         selected = self.selected_item()
         selected_key = self._item_selection_key(selected)
-        previous_selection = self.item_list.GetSelection()
         entities = self.entity_collection
         view = self.current_view()
+        shown_list = (view, self.search_query)
+        # Keep the position if the selected item goes, but start another list at the top.
+        previous_selection = self.item_list.GetSelection() if shown_list == self._shown_list else 0
+        self._shown_list = shown_list
         if view == "Favourites":
             self.items = entities.favorites()
         elif view == "Areas":
@@ -962,7 +978,9 @@ class MainFrame(wx.Frame):
         else:
             if isinstance(self.controller, LiveEntityController):
                 if self.action_in_progress:
-                    self.status_bar.SetStatusText("An action is still in progress.")
+                    message = "An action is still in progress."
+                    self.status_bar.SetStatusText(message)
+                    self.announce_after_focus(message)
                     return
                 self.action_in_progress = True
                 self.status_bar.SetStatusText(f"Sending {action.lower()} to {entity.name}...")
@@ -1022,7 +1040,8 @@ class MainFrame(wx.Frame):
             self.favourite_entity_ids.add(entity.entity_id)
         else:
             self.favourite_entity_ids.discard(entity.entity_id)
-        entity.favorite = favorite
+        # The entity may be from before a refresh, so mark the current ones.
+        self._apply_favourites()
         self._save_favourite_entities()
 
     def announce_after_focus(self, message: str) -> None:
@@ -1243,7 +1262,10 @@ class MainFrame(wx.Frame):
         if dialog.ShowModal() == wx.ID_OK:
             self.search_query = dialog.GetValue().strip()
             self.go_to_view(self.view_order.index("All entities"))
-            self.status_bar.SetStatusText(f"{len(self.items)} matching entities.")
+            count = len(self.items)
+            message = f"{count} matching {'entity' if count == 1 else 'entities'}."
+            self.status_bar.SetStatusText(message)
+            self.announce_after_focus(message)
         dialog.Destroy()
 
     def on_view_settings(self, _event: wx.CommandEvent) -> None:
@@ -1360,29 +1382,49 @@ class MainFrame(wx.Frame):
     def on_connect(self, _event: wx.CommandEvent) -> None:
         from accessible_ha.gui.dialogs import ConnectionDialog
 
-        if self.connection_in_progress:
+        # A sign-in left unfinished in the browser can be replaced by a new attempt.
+        if self.connection_in_progress and self.pending_sign_in is None:
             self._set_connection_status("A connection attempt is still in progress.", True)
             return
         saved = self.config.Read(SAVED_INSTANCE_URL_KEY, "https://homeassistant.local:8123")
         dialog = ConnectionDialog(self, saved, self.config.Read(SAVED_CA_FILE_KEY, ""))
         if dialog.ShowModal() == wx.ID_OK:
             settings, token = dialog.settings(), dialog.access_token()
+            if self.pending_sign_in is not None:
+                self.pending_sign_in.set()
+                self.pending_sign_in = None
+            elif self.connection_in_progress:  # the browser finished while this dialog was open
+                dialog.Destroy()
+                self._set_connection_status("A connection attempt is still in progress.", True)
+                return
             self.connection_in_progress = True
             if dialog.use_browser:
                 self._set_connection_status("Opening your browser to sign in to Home Assistant...", True)
-                threading.Thread(target=self._browser_login_worker, args=(settings,), daemon=True).start()
+                self.pending_sign_in = threading.Event()
+                threading.Thread(target=self._browser_login_worker,
+                                 args=(settings, self.pending_sign_in), daemon=True).start()
             else:
                 self._set_connection_status("Connecting to Home Assistant...", False)
                 threading.Thread(target=self._connect_live, args=(settings, token), daemon=True).start()
         dialog.Destroy()
 
-    def _browser_login_worker(self, settings: ConnectionSettings) -> None:
+    def _finish_waiting_for_browser(self, cancelled: threading.Event) -> None:
+        if self.pending_sign_in is cancelled:
+            self.pending_sign_in = None
+
+    def _browser_login_worker(self, settings: ConnectionSettings, cancelled: threading.Event) -> None:
         try:
             login = LoopbackLogin()
             configuration = login.configuration
             oauth = HomeAssistantOAuth(settings, configuration)
-            webbrowser.open(oauth.authorization_url())
-            callback = login.wait(300, lambda: self.closing)
+            if not webbrowser.open(oauth.authorization_url()):
+                raise OAuthCallbackError(
+                    "Your web browser could not be opened. Use an API token instead, or set a default browser."
+                )
+            callback = login.wait(300, lambda: self.closing or cancelled.is_set())
+            if cancelled.is_set():
+                return
+            wx.CallAfter(self._finish_waiting_for_browser, cancelled)
             if callback is None:
                 raise OAuthCallbackError("Browser sign-in was not finished in time. Please try again.")
             tokens = oauth.exchange_authorization_code(oauth.authorization_code_from_callback(callback))
@@ -1394,6 +1436,7 @@ class MainFrame(wx.Frame):
             )
             self.credentials.delete_api_token(settings.base_url)
         except Exception as error:
+            wx.CallAfter(self._finish_waiting_for_browser, cancelled)
             wx.CallAfter(self._connection_failed, str(error), True)
             return
         self._connect_live(settings)
@@ -1433,7 +1476,7 @@ class MainFrame(wx.Frame):
             self.status_bar.SetStatusText(message)
             self.announce_after_focus(message)
             return
-        dialog = AssistDialog(self, self.controller.client, lambda text: self.speech.speak(text))
+        dialog = AssistDialog(self, self.controller.client, self.announce_after_focus)
         dialog.ShowModal()
         dialog.Destroy()
         self._request_auto_refresh(queue_if_busy=True)
@@ -1566,11 +1609,16 @@ class MainFrame(wx.Frame):
             self.update_check_in_progress = False
 
     @staticmethod
-    def _dialog_is_open() -> bool:
-        return any(
-            isinstance(window, wx.Dialog) and window.IsShown() and window.IsModal()
-            for window in wx.GetTopLevelWindows()
-        )
+    def _open_dialog() -> wx.Dialog | None:
+        """The modal dialog in use, which is the last one opened."""
+        dialogs = [
+            window for window in wx.GetTopLevelWindows()
+            if isinstance(window, wx.Dialog) and window.IsShown() and window.IsModal()
+        ]
+        return dialogs[-1] if dialogs else None
+
+    def _dialog_is_open(self) -> bool:
+        return self._open_dialog() is not None
 
     def _show_update_available(self, release, releases) -> None:
         from accessible_ha.gui.updates import UpdateAvailableDialog

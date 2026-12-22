@@ -2,11 +2,18 @@ import base64
 import hashlib
 import json
 import time
+from unittest.mock import Mock
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from accessible_ha.security import update_manifest
+
+
+@pytest.fixture(autouse=True)
+def quiet_screen_reader(monkeypatch):
+    """Keep test announcements out of a screen reader running on this computer."""
+    monkeypatch.setattr("accessible_ha.gui.main_frame.ScreenReaderOutput", Mock)
 
 
 @pytest.fixture

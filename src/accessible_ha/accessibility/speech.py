@@ -15,7 +15,6 @@ class ScreenReaderOutput:
         self._prism = None
         self._prism_context = None
         self._prism_backend = None
-        self._prism_backend_id = None
 
     def speak(self, message: str, *, interrupt: bool = True) -> bool:
         if not message.strip():
@@ -57,21 +56,25 @@ class ScreenReaderOutput:
         self._reset_prism_backend(reset_context=True)
 
     def _load_prism_backend(self):
-        if self._prism_backend is not None:
-            return self._prism_backend
+        if self._prism_backend is None:
+            self._prism_backend = self._create_prism_backend()
+        elif not self._prism_backend.features.is_screen_reader:
+            # Prism never revisits its choice, so look for a screen reader started since.
+            best = self._create_prism_backend()
+            if best.features.is_screen_reader:
+                self._prism_backend = best
+        return self._prism_backend
+
+    def _create_prism_backend(self):
         prism = self._prism_module()
         context = self._prism_context_object()
         try:
             voice_over = prism.BackendId.VOICE_OVER
             if context.exists(voice_over):
-                self._prism_backend = context.create(voice_over)
-                self._prism_backend_id = voice_over
-                return self._prism_backend
+                return context.create(voice_over)
         except Exception:
             pass
-        self._prism_backend = context.create_best()
-        self._prism_backend_id = getattr(self._prism_backend, "id", None)
-        return self._prism_backend
+        return context.create_best()
 
     def _prism_module(self):
         if self._prism is None:
@@ -85,6 +88,5 @@ class ScreenReaderOutput:
 
     def _reset_prism_backend(self, *, reset_context: bool = False) -> None:
         self._prism_backend = None
-        self._prism_backend_id = None
         if reset_context:
             self._prism_context = None

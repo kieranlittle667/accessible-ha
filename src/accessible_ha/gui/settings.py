@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import wx
 
+from accessible_ha.gui.dialogs import show_status
 from accessible_ha.models import domain_view_label
 
 
@@ -151,7 +152,7 @@ class CustomHotkeyDialog(wx.Dialog):
 
     def _validate(self, _event: wx.CommandEvent) -> None:
         if not self.hotkey():
-            self.status.SetLabel("Include at least one modifier before saving the shortcut.")
+            show_status(self.status, "Include at least one modifier before saving the shortcut.")
             self.modifier_list.SetFocus()
             return
         self.EndModal(wx.ID_OK)

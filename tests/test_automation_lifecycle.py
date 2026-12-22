@@ -3,7 +3,7 @@ from unittest.mock import Mock, patch
 
 from accessible_ha.administration import LiveAdministrationController
 from accessible_ha.homeassistant.connection import ConnectionSettings
-from accessible_ha.homeassistant.rest_client import HomeAssistantRestClient
+from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError, HomeAssistantRestClient
 from accessible_ha.models import Entity, EntityCollection
 
 
@@ -63,6 +63,8 @@ class LifecycleTests(unittest.TestCase):
 
     def test_create_script_slugs_name_and_refuses_to_overwrite(self) -> None:
         controller, live = _controller([SCRIPT])
+        live.client.ui_configuration.side_effect = HomeAssistantRequestError(
+            "Home Assistant returned HTTP error 404: Resource not found.")
         controller.create("Scripts", "Good Night!", {"sequence": []})
         self.assertEqual(live.client.save_ui_configuration.call_args.args[:2], ("script", "good_night"))
         with self.assertRaises(ValueError):

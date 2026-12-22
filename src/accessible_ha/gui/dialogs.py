@@ -254,8 +254,8 @@ class ConnectionDialog(AccessibleDialog):
                         allow_insecure_local=True,
                         ca_file=self.ca_file.GetValue(),
                     )
-                except ConnectionValidationError:
-                    show_status(self.status, str(error))
+                except ConnectionValidationError as problem:
+                    show_status(self.status, str(problem))
                     return
                 warning = wx.MessageDialog(
                     self,
