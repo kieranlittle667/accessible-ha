@@ -3,19 +3,11 @@ from unittest.mock import Mock, patch
 
 import wx
 
-from accessible_ha.gui.developer import ActionRunnerDialog, _target_allows
+from accessible_ha.gui.developer import ActionRunnerDialog
 from accessible_ha.homeassistant.connection import ConnectionSettings
 from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError, HomeAssistantRestClient
 from accessible_ha.models import Entity
 from tests.wx_test_app import get_wx_app
-
-
-class TargetRuleTests(unittest.TestCase):
-    def test_target_kinds(self) -> None:
-        self.assertTrue(_target_allows({"target": {}}, "area"))
-        self.assertTrue(_target_allows({"target": {"area": {}, "entity": {}}}, "area"))
-        self.assertFalse(_target_allows({"target": {"entity": {}}}, "device"))
-        self.assertFalse(_target_allows({}, "area"))
 
 
 class RegistryTests(unittest.TestCase):

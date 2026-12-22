@@ -441,27 +441,47 @@ class LiveAdministrationDialog(wx.Dialog):
         try:
             configuration = run_network_task(self, lambda: self.controller.configuration(item),
                                              "Loading configuration...")
-            dialog = LiveJsonEditorDialog(self, item, configuration)
-            if dialog.ShowModal() == wx.ID_OK:
-                confirmation = wx.MessageDialog(
-                    self,
-                    f"Save the edited configuration for {item.name}?",
-                    "Confirm configuration save",
-                    wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
-                )
-                accepted = confirmation.ShowModal() == wx.ID_YES
-                confirmation.Destroy()
-                if accepted:
-                    value = dialog.value()
-                    message = run_network_task(self, lambda: self.controller.save_configuration(item, value),
-                                               "Saving configuration...")
-                    self.refresh_items(item.item_id)
-                    self.status.SetLabel(message)
-                    self.announce(message)
-            dialog.Destroy()
         except (HomeAssistantRequestError, ValueError) as error:
-            self.status.SetLabel(str(error))
-            self.announce(str(error))
+            self._report(str(error))
+            return
+        dialog = LiveJsonEditorDialog(self, item, configuration)
+        # Declining or failing to save goes back to the editor, so the edits aren't lost.
+        while dialog.ShowModal() == wx.ID_OK:
+            if self._confirm_save(item):
+                value = dialog.value()
+                if self._saved(dialog, lambda: self.controller.save_configuration(item, value),
+                               "Saving configuration...", item.item_id):
+                    break
+            dialog.configuration.SetFocus()
+        dialog.Destroy()
+        self.list.SetFocus()
+
+    def _confirm_save(self, item: AdministrationItem) -> bool:
+        confirmation = wx.MessageDialog(
+            self,
+            f"Save the edited configuration for {item.name}?",
+            "Confirm configuration save",
+            wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
+        )
+        accepted = confirmation.ShowModal() == wx.ID_YES
+        confirmation.Destroy()
+        return accepted
+
+    def _saved(self, editor: wx.Dialog, save: Callable[[], str], message: str,
+               keep_id: str | None = None) -> bool:
+        """Save from an editor dialog, which shows the problem if that fails."""
+        try:
+            result = run_network_task(self, save, message)
+        except (HomeAssistantRequestError, ValueError) as error:
+            show_status(editor.status, str(error))
+            return False
+        self.refresh_items(keep_id)
+        self._report(result)
+        return True
+
+    def _report(self, message: str) -> None:
+        self.status.SetLabel(message)
+        self.announce(message)
         self.list.SetFocus()
 
     def on_traces(self, _event: wx.CommandEvent) -> None:
@@ -520,12 +540,13 @@ class LiveAdministrationDialog(wx.Dialog):
         if section not in {"Automations", "Scripts"}:
             return
         dialog = ConfigurationEditorDialog(self, section)
-        accepted = dialog.ShowModal() == wx.ID_OK
-        values = dialog.values() if accepted else None
+        while dialog.ShowModal() == wx.ID_OK:
+            name, configuration = dialog.values()
+            if self._saved(dialog, lambda: self.controller.create(section, name, configuration), "Creating..."):
+                break
+            dialog.configuration.SetFocus()
         dialog.Destroy()
-        if values is not None:
-            name, configuration = values
-            self._perform(lambda: self.controller.create(section, name, configuration), "Creating...")
+        self.list.SetFocus()
 
     def on_delete(self, _event: wx.CommandEvent) -> None:
         item = self.selected_item()

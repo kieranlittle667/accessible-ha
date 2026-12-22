@@ -162,10 +162,11 @@ class ActionRunnerDialog(AccessibleDialog):
             ]
         labels = ["No target", *(entity.spoken_label() for entity in self.target_entities)]
         self.target_choices = [("entity_id", entity.entity_id) for entity in self.target_entities]
-        if target_domains is not None and _target_allows(details, "area"):
+        if target_domains is not None:
+            # Home Assistant acts on the matching entities in an area or device, so any
+            # action with a target takes both, even if its description only lists entities.
             labels += [f"Area: {name}" for _id, name in self.areas]
             self.target_choices += [("area_id", area_id) for area_id, _name in self.areas]
-        if target_domains is not None and _target_allows(details, "device"):
             labels += [f"Device: {name}" for _id, name in self.devices]
             self.target_choices += [("device_id", device_id) for device_id, _name in self.devices]
         self.target_list.Set(labels)
@@ -174,27 +175,24 @@ class ActionRunnerDialog(AccessibleDialog):
             child.Destroy()
         self.fields_sizer.Clear()
         self.field_controls = {}
-        fields = details.get("fields", {})
-        if isinstance(fields, dict):
-            for field_name, definition in fields.items():
-                info = definition if isinstance(definition, dict) else {}
-                label = str(info.get("name") or field_name.replace("_", " ").title())
-                if info.get("required"):
-                    label += ", required"
-                self.fields_sizer.Add(
-                    wx.StaticText(self.fields_panel, label=f"{label} ({field_name}):"),
-                    0,
-                    wx.TOP,
-                    6,
-                )
-                control = wx.TextCtrl(self.fields_panel)
-                control.SetName(label)
-                control.selector = info.get("selector")
-                description = info.get("description")
-                if isinstance(description, str) and description.strip():
-                    control.SetToolTip(description.strip())
-                self.fields_sizer.Add(control, 0, wx.TOP | wx.EXPAND, 4)
-                self.field_controls[str(field_name)] = control
+        for field_name, info in _action_fields(details.get("fields")):
+            label = str(info.get("name") or field_name.replace("_", " ").title())
+            if info.get("required"):
+                label += ", required"
+            self.fields_sizer.Add(
+                wx.StaticText(self.fields_panel, label=f"{label} ({field_name}):"),
+                0,
+                wx.TOP,
+                6,
+            )
+            control = wx.TextCtrl(self.fields_panel)
+            control.SetName(label)
+            control.selector = info.get("selector")
+            description = info.get("description")
+            if isinstance(description, str) and description.strip():
+                control.SetToolTip(description.strip())
+            self.fields_sizer.Add(control, 0, wx.TOP | wx.EXPAND, 4)
+            self.field_controls[field_name] = control
         self.fields_panel.Layout()
         self.Layout()
 
@@ -309,6 +307,7 @@ class StatesDialog(wx.Dialog):
         self.apply_filter()
 
     def apply_filter(self) -> None:
+        selected = self.selected_entity()
         query = self.filter.GetValue().strip().casefold()
         self.entities = [
             entity
@@ -319,7 +318,11 @@ class StatesDialog(wx.Dialog):
         ]
         self.list.Set([entity.spoken_label() for entity in self.entities])
         if self.entities:
-            self.list.SetSelection(0)
+            self.list.SetSelection(next(
+                (index for index, entity in enumerate(self.entities)
+                 if selected is not None and entity.entity_id == selected.entity_id),
+                0,
+            ))
         self.show_details()
 
     def show_details(self) -> None:
@@ -482,17 +485,16 @@ def _target_domains(details: dict[str, object]) -> set[str] | None:
     return domains
 
 
-def _target_allows(details: dict[str, object], kind: str) -> bool:
-    """True when the action's target description accepts areas or devices.
-
-    Home Assistant writes `target: {}` for 'any target', so a present but empty
-    target allows everything; otherwise the kind must be listed explicitly.
-    """
-    target = details.get("target")
-    if not isinstance(target, dict):
-        return False
-    return not target or kind in target
-
+def _action_fields(fields: object) -> list[tuple[str, dict[str, object]]]:
+    """An action's fields in order, including those Home Assistant groups in sections."""
+    found: list[tuple[str, dict[str, object]]] = []
+    for name, definition in fields.items() if isinstance(fields, dict) else ():
+        info = definition if isinstance(definition, dict) else {}
+        if isinstance(info.get("fields"), dict):
+            found.extend(_action_fields(info["fields"]))
+        else:
+            found.append((str(name), info))
+    return found
 
 
 def _field_value(value: str, selector: object = None) -> object:
