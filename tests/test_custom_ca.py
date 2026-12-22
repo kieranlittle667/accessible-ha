@@ -62,7 +62,11 @@ class CustomCaTests(unittest.TestCase):
         socket.recv.side_effect = ['{"type": "auth_required"}', '{"type": "auth_ok"}', '{"id": 1, "type": "result", "success": true, "result": 1}']
         with patch("accessible_ha.homeassistant.websocket_client.websocket.create_connection", return_value=socket) as connect:
             HomeAssistantWebSocketClient(settings, "t").command({"id": 1, "type": "ping"})
-        self.assertEqual(connect.call_args.kwargs["sslopt"], {"ca_certs": self.ca})
+        context = connect.call_args.kwargs["sslopt"]["context"]
+        self.assertEqual(context.verify_mode.name, "CERT_REQUIRED")
+        self.assertTrue(context.check_hostname)
+        subjects = [certificate["subject"] for certificate in context.get_ca_certs()]
+        self.assertIn(((("commonName", "Test home CA"),),), subjects)
 
     def test_rest_uses_a_dedicated_opener_only_when_a_ca_is_set(self) -> None:
         plain = HomeAssistantRestClient(ConnectionSettings.create("https://ha.example"), "t")

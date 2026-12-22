@@ -1,3 +1,4 @@
+import io
 import json
 import threading
 import unittest
@@ -23,16 +24,13 @@ SETTINGS = ConnectionSettings.create("https://ha.example")
 
 class _Reply:
     def __init__(self, payload) -> None:
-        self.payload = payload
+        self.read1 = io.BytesIO(json.dumps(payload).encode()).read1
 
     def __enter__(self):
         return self
 
     def __exit__(self, *_a) -> None:
         return None
-
-    def read(self, _limit=-1) -> bytes:
-        return json.dumps(self.payload).encode()
 
 
 def _http_error(code):

@@ -1,3 +1,4 @@
+import io
 import json
 import unittest
 from unittest.mock import Mock, patch
@@ -30,16 +31,13 @@ class FieldValueTests(unittest.TestCase):
 
 class _Response:
     def __init__(self, body: bytes) -> None:
-        self.body = body
+        self.read1 = io.BytesIO(body).read1
 
     def __enter__(self):
         return self
 
     def __exit__(self, *_args) -> None:
         return None
-
-    def read(self, _limit=-1) -> bytes:
-        return self.body
 
 
 class RenderTemplateTests(unittest.TestCase):

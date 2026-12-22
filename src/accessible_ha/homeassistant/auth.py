@@ -4,17 +4,22 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.client import HTTPException
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import secrets
 import threading
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlparse
-from urllib.request import Request, build_opener
+from urllib.request import HTTPSHandler, Request, build_opener
 
 from accessible_ha.homeassistant.connection import ConnectionSettings
-from accessible_ha.homeassistant.rest_client import _NoAuthenticatedRedirects
+from accessible_ha.homeassistant.rest_client import (
+    REQUEST_DEADLINE_SECONDS, HomeAssistantRequestError, _NoAuthenticatedRedirects, _read_with_deadline,
+)
+
+MAX_TOKEN_RESPONSE_BYTES = 1024 * 1024
 
 urlopen = build_opener(_NoAuthenticatedRedirects()).open
 
@@ -94,19 +99,17 @@ def _post_token_form(connection: ConnectionSettings, fields: dict[str, str]) -> 
         if context is None:
             response_manager = urlopen(request, timeout=30)
         else:  # private certificate authority configured for this server
-            from urllib.request import HTTPSHandler
-            from accessible_ha.homeassistant.rest_client import _NoAuthenticatedRedirects
             response_manager = build_opener(
                 _NoAuthenticatedRedirects(), HTTPSHandler(context=context)
             ).open(request, timeout=30)
         with response_manager as response:
-            raw = response.read(1024 * 1024 + 1)
+            raw = _read_with_deadline(response, MAX_TOKEN_RESPONSE_BYTES, REQUEST_DEADLINE_SECONDS)
     except HTTPError as error:
         raise OAuthCallbackError(f"Home Assistant refused the login (HTTP {error.code}).") from error
-    except (URLError, OSError) as error:
+    except (URLError, OSError, HTTPException) as error:
         raise OAuthCallbackError(f"Could not reach Home Assistant to finish login: {error}") from error
-    if len(raw) > 1024 * 1024:
-        raise OAuthCallbackError("Home Assistant returned an oversized token response.")
+    except HomeAssistantRequestError as error:  # redirected, oversized or too slow
+        raise OAuthCallbackError(str(error)) from error
     try:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -165,6 +168,8 @@ class LoopbackLogin:
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
+            timeout = 10
+
             def do_GET(self) -> None:  # noqa: N802 - http.server API
                 parsed = urlparse(self.path)
                 values = parse_qs(parsed.query)
@@ -184,7 +189,8 @@ class LoopbackLogin:
             def log_message(self, *_args) -> None:
                 return None
 
-        self._server = HTTPServer(("127.0.0.1", 0), Handler)
+        # Browsers open spare connections that send nothing, so each gets its own thread.
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self._server.timeout = 0.5
         self.port = self._server.server_address[1]
         self._callback: str | None = None

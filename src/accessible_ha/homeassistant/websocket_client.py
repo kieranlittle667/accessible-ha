@@ -39,6 +39,12 @@ class _BoundedWebSocket(websocket.WebSocket):
         return data
 
 
+def tls_options(connection: ConnectionSettings) -> dict[str, Any]:
+    """Trust the same authorities as REST requests: the system's and any private one."""
+    context = connection.ssl_context()
+    return {} if context is None else {"sslopt": {"context": context}}
+
+
 class HomeAssistantWebSocketClient:
     def __init__(self, connection: ConnectionSettings, access_token: str) -> None:
         self.connection = connection
@@ -61,10 +67,9 @@ class HomeAssistantWebSocketClient:
             previous_id = message_id
         socket = None
         try:
-            options = {"ca_certs": self.connection.ca_file} if self.connection.ca_file else {}
             socket = websocket.create_connection(
                 self.connection.websocket_url, timeout=30, redirect_limit=0, class_=_BoundedWebSocket,
-                **({"sslopt": options} if options else {}),
+                **tls_options(self.connection),
             )
             deadline = time.monotonic() + 30
             initial = self._receive(socket, deadline)

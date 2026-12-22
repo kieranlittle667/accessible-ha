@@ -18,7 +18,9 @@ from typing import Any
 import websocket
 
 from accessible_ha.homeassistant.connection import ConnectionSettings
-from accessible_ha.homeassistant.websocket_client import MAX_MESSAGE_BYTES, _BoundedWebSocket
+from accessible_ha.homeassistant.websocket_client import (
+    MAX_MESSAGE_BYTES, _BoundedWebSocket, tls_options,
+)
 
 EventCallback = Callable[[str, "dict[str, Any] | None"], None]
 StatusCallback = Callable[[bool, str], None]
@@ -54,13 +56,13 @@ class LiveStateSubscription(threading.Thread):
 
     # -- control ---------------------------------------------------------
     def stop(self) -> None:
+        """End the thread without waiting for it, as this runs on the UI thread."""
         self._stop_requested.set()
         socket = self._socket
         if socket is not None:
-            try:
-                socket.close()
-            except Exception:
-                pass
+            # close() waits for the server's reply. This only shuts the connection down, and
+            # the thread closes it once the server answers or its own read times out.
+            socket.abort()
 
     # -- thread body -----------------------------------------------------
     def run(self) -> None:
@@ -94,11 +96,9 @@ class LiveStateSubscription(threading.Thread):
             pass
 
     def _session(self) -> None:
-        ca_file = getattr(self.connection, "ca_file", "")
-        options = {"sslopt": {"ca_certs": ca_file}} if ca_file else {}
         socket = self._connect(
             self.connection.websocket_url, timeout=30, redirect_limit=0,
-            class_=_BoundedWebSocket, **options,
+            class_=_BoundedWebSocket, **tls_options(self.connection),
         )
         self._socket = socket
         try:

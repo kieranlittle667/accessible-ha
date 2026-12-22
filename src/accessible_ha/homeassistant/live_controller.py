@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+import threading
 import time
 
 from accessible_ha.homeassistant.rest_client import (
@@ -21,8 +23,29 @@ class LiveEntityController:
         self._areas: dict[str, str] = {}
         self._areas_checked_at: float | None = None
         self.area_error: str | None = None
+        # Refreshes run on worker threads while pushed changes arrive on the UI thread.
+        self._lock = threading.Lock()
+        self._changes_during_refresh: list[list[tuple[str, object]]] = []
 
     def refresh(self) -> EntityCollection:
+        changes: list[tuple[str, object]] = []
+        with self._lock:
+            self._changes_during_refresh.append(changes)
+        try:
+            collection = self._load_entities()
+            with self._lock:
+                # The answer may predate changes pushed while it was on its way.
+                for entity_id, new_state in changes:
+                    self._apply_change(collection, entity_id, new_state)
+                self.entities = collection
+            return collection
+        finally:
+            with self._lock:
+                self._changes_during_refresh = [
+                    other for other in self._changes_during_refresh if other is not changes
+                ]
+
+    def _load_entities(self) -> EntityCollection:
         entities = self.client.states()
         if self._areas_checked_at is None or time.monotonic() - self._areas_checked_at >= 60:
             try:
@@ -32,30 +55,39 @@ class LiveEntityController:
                 # Registry access can be restricted; states remain usable.
                 self.area_error = str(error)
             self._areas_checked_at = time.monotonic()
+        for entity in entities:
+            self._add_registry_details(entity)
+        return EntityCollection(entities)
+
+    def _add_registry_details(self, entity: Entity) -> None:
         hidden = getattr(self.client, "hidden_entity_ids", set())
         categories = getattr(self.client, "entity_categories", {})
         hidden = hidden if isinstance(hidden, (set, frozenset)) else set()
         categories = categories if isinstance(categories, dict) else {}
-        for entity in entities:
-            entity.area = self._areas.get(entity.entity_id, "Unassigned")
-            entity.hidden = entity.entity_id in hidden
-            entity.category = str(categories.get(entity.entity_id, ""))
-        self.entities = EntityCollection(entities)
-        return self.entities
+        entity.area = self._areas.get(entity.entity_id, "Unassigned")
+        entity.hidden = entity.entity_id in hidden
+        entity.category = str(categories.get(entity.entity_id, ""))
 
     def apply_state_change(self, entity_id: str, new_state: object) -> bool:
         """Apply one pushed state_changed event; True if the entity list gained or lost an entry."""
+        with self._lock:
+            for changes in self._changes_during_refresh:
+                changes.append((entity_id, new_state))
+            return self._apply_change(self.entities, entity_id, new_state)
+
+    def _apply_change(self, entities: EntityCollection, entity_id: str, new_state: object) -> bool:
         if new_state is None:
-            return self.entities.remove(entity_id)
+            return entities.remove(entity_id)
         entity = entity_from_state(new_state)
         if entity is None:
             return False
-        previous = self.entities.get(entity_id)
-        entity.area = self._areas.get(entity_id, previous.area if previous else "Unassigned")
-        if previous is not None:
-            entity.favorite = previous.favorite
+        previous = entities.get(entity_id)
+        if previous is None:
+            self._add_registry_details(entity)
+        else:
+            entity.area, entity.favorite = previous.area, previous.favorite
             entity.hidden, entity.category = previous.hidden, previous.category
-        return self.entities.upsert(entity)
+        return entities.upsert(entity)
 
     def cached_entities(self) -> EntityCollection:
         return self.entities
@@ -69,7 +101,7 @@ class LiveEntityController:
         return list(self._activity)
 
     def refresh_activity(self, *, full: bool = False) -> list[ActivityEntry]:
-        newest_timestamp = None if full else self._newest_activity_timestamp()
+        newest_timestamp = None if full else self._activity_request_start()
         fresh = (
             self.client.logbook(newest_timestamp)
             if newest_timestamp
@@ -78,6 +110,20 @@ class LiveEntityController:
         existing = [] if full or self._activity is None else self._activity
         self._activity = self._bounded_activity([*fresh, *existing])
         return list(self._activity)
+
+    def _activity_request_start(self) -> str | None:
+        """Where to resume the Logbook, at most a day ago.
+
+        Home Assistant answers with one day of activity from this time, so resuming from
+        anything older, after the computer has slept say, would never reach the present.
+        """
+        newest = self._newest_activity_timestamp()
+        try:
+            started = datetime.fromisoformat(newest or "")
+            earliest = datetime.now(timezone.utc) - timedelta(days=1)
+            return newest if started >= earliest else earliest.isoformat()
+        except (TypeError, ValueError):
+            return newest
 
     def _newest_activity_timestamp(self) -> str | None:
         if not self._activity:
