@@ -249,7 +249,12 @@ jobs:
           umask 077
           : "${P12_BASE64:?Set the macos-signing certificate secret}"
           : "${P12_PASSWORD:?Set the macos-signing certificate password}"
-          [[ $APPLE_TEAM_ID == 2C88QC6Q3G && $MACOS_CODESIGN_IDENTITY =~ ^[A-F0-9]{40}$ ]]
+          # The Bash 3.2 included with macOS doesn't stop at a failed [[ ]], even with
+          # set -e, so each check in the Mac jobs needs its own exit.
+          [[ $APPLE_TEAM_ID == 2C88QC6Q3G ]] ||
+            { echo "APPLE_TEAM_ID isn't the expected team." >&2; exit 1; }
+          [[ $MACOS_CODESIGN_IDENTITY =~ ^[A-F0-9]{40}$ ]] ||
+            { echo "DEVELOPER_ID_SHA1 isn't a 40-character uppercase fingerprint." >&2; exit 1; }
           work=$(mktemp -d "$RUNNER_TEMP/keychain.XXXXXXXX")
           keychain="$work/signing.keychain-db"
           cleanup() {
@@ -286,6 +291,7 @@ jobs:
       - name: List the exact file for Apple
         id: review
         run: |
+          set -euo pipefail
           cd "$RUNNER_TEMP/signed"
           file="accessible-ha-macOS-${{ matrix.arch }}.zip"
           digest=$(shasum -a 256 "$file" | cut -d' ' -f1)
@@ -378,7 +384,10 @@ jobs:
       - name: Verify the reviewed file
         run: |
           cd "$RUNNER_TEMP/review"
-          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ && -f "$FILE" && ! -L "$FILE" ]]
+          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]] ||
+            { echo "The signing job's SHA-256 is missing or invalid." >&2; exit 1; }
+          [[ -f "$FILE" && ! -L "$FILE" ]] ||
+            { echo "$FILE is missing or isn't a regular file." >&2; exit 1; }
           printf '%s  %s\n' "$EXPECTED" "$FILE" | shasum -a 256 -c -
       - name: Submit the signed package to Apple
         shell: bash
@@ -389,12 +398,14 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/review"
-          [[ $APPLE_TEAM_ID == 2C88QC6Q3G ]]
+          [[ $APPLE_TEAM_ID == 2C88QC6Q3G ]] ||
+            { echo "APPLE_TEAM_ID isn't the expected team." >&2; exit 1; }
           auth=(--apple-id "${NOTARY_APPLE_ID:?}" --team-id "$APPLE_TEAM_ID" --password "${NOTARY_APP_PASSWORD:?}")
           unset NOTARY_APPLE_ID NOTARY_APP_PASSWORD
           xcrun notarytool submit "$FILE" "${auth[@]}" --no-wait --output-format json > submission.json
           id=$(plutil -extract id raw submission.json)
-          [[ $id =~ ^[a-fA-F0-9-]{36}$ ]]
+          [[ $id =~ ^[a-fA-F0-9-]{36}$ ]] ||
+            { echo "Apple didn't return a valid submission ID." >&2; exit 1; }
           echo "Apple submission $id" | tee -a "$GITHUB_STEP_SUMMARY"
           xcrun notarytool wait "$id" "${auth[@]}" --timeout 3h --output-format json > result.json
           xcrun notarytool log "$id" "${auth[@]}" > report.json
@@ -428,9 +439,11 @@ jobs:
           codesign --verify --strict -R="$requirement and identifier \"com.kieranlittle.accessible-ha\"" "$app"
           slices=$(lipo -archs "$app/Contents/MacOS/accessible-ha")
           if [[ ${{ matrix.arch }} == x86_64 ]]; then
-            [[ "$slices" == "x86_64 arm64" || "$slices" == "arm64 x86_64" ]]
+            [[ "$slices" == "x86_64 arm64" || "$slices" == "arm64 x86_64" ]] ||
+              { echo "Expected x86_64 and arm64, found $slices." >&2; exit 1; }
           else
-            [[ "$slices" == arm64 ]]
+            [[ "$slices" == arm64 ]] ||
+              { echo "Expected only arm64, found $slices." >&2; exit 1; }
           fi
           syspolicy_check distribution "$app"
           spctl --assess --type execute --verbose=2 "$app"
