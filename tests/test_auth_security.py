@@ -85,7 +85,8 @@ def test_server_error_cannot_echo_token_into_ui_or_logs():
 def test_vault_errors_do_not_display_credentials():
     backend = Mock()
     backend.set_password.side_effect = RuntimeError("cannot write secret-value")
-    with patch.object(CredentialStore, "_keyring", return_value=backend):
+    with patch.object(CredentialStore, "_keyring", return_value=backend), \
+            patch.object(CredentialStore, "_macos_update_or_set_password", return_value=False):
         with pytest.raises(CredentialStoreUnavailable) as error:
             CredentialStore().save_api_token("https://ha.example", "secret-value")
     assert "secret-value" not in str(error.value)

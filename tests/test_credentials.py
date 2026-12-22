@@ -7,11 +7,18 @@ from accessible_ha.security.credential_store import (
 )
 
 
+def using_backend(store: CredentialStore, backend: Mock):
+    """Use a fake keyring backend, without trying the native macOS update first."""
+    return patch.multiple(
+        store, _keyring=Mock(return_value=backend), _macos_update_or_set_password=Mock(return_value=False)
+    )
+
+
 class CredentialStoreTests(unittest.TestCase):
     def test_refresh_token_is_saved_to_keyring_service(self) -> None:
         backend = Mock()
         store = CredentialStore()
-        with patch.object(store, "_keyring", return_value=backend):
+        with using_backend(store, backend):
             store.save_refresh_token("https://ha.example", "secret-refresh-token")
         backend.set_password.assert_called_once_with(
             "accessible-ha",
@@ -22,7 +29,7 @@ class CredentialStoreTests(unittest.TestCase):
     def test_api_token_is_saved_in_separate_keyring_slot(self) -> None:
         backend = Mock()
         store = CredentialStore()
-        with patch.object(store, "_keyring", return_value=backend):
+        with using_backend(store, backend):
             store.save_api_token("https://ha.example", "manual-api-token")
         backend.set_password.assert_called_once_with(
             "accessible-ha",
@@ -69,7 +76,7 @@ class CredentialStoreTests(unittest.TestCase):
         backend = Mock()
         backend.get_password.side_effect = [None, "legacy-token", "legacy-token"]
         store = CredentialStore()
-        with patch.object(store, "_keyring", return_value=backend):
+        with using_backend(store, backend):
             self.assertEqual(store.load_refresh_token("https://ha.example"), "legacy-token")
         backend.set_password.assert_called_once_with(
             "accessible-ha", "https://ha.example", "legacy-token"
@@ -82,7 +89,7 @@ class CredentialStoreTests(unittest.TestCase):
         backend = Mock()
         backend.get_password.side_effect = RuntimeError("vault is locked")
         store = CredentialStore()
-        with patch.object(store, "_keyring", return_value=backend):
+        with using_backend(store, backend):
             with self.assertRaisesRegex(
                 CredentialStoreUnavailable, "Could not read credentials"
             ):
@@ -92,7 +99,7 @@ class CredentialStoreTests(unittest.TestCase):
         backend = Mock()
         backend.set_password.side_effect = RuntimeError("vault is locked")
         store = CredentialStore()
-        with patch.object(store, "_keyring", return_value=backend):
+        with using_backend(store, backend):
             with self.assertRaisesRegex(
                 CredentialStoreUnavailable, "Could not save credentials"
             ):
