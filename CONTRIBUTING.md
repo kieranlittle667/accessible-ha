@@ -9,7 +9,7 @@ The repository is public. Bug reports, feature requests and pull requests are we
 
 ## Before making a change
 
-1. Read the [README](README.md), and the [user guide](docs/guide.md), particularly the known limitations.
+1. Read the [README](README.md) and the [user guide](docs/guide.md).
 2. Check existing issues and pull requests to avoid duplicating work.
 3. For a large feature, agree the user experience before building it.
 4. Keep the change focused enough to review and test independently.
@@ -30,11 +30,13 @@ python -m pip install --upgrade pip
 python -m pip install -c requirements-release.txt -e ".[dev]"
 ```
 
-On macOS, activate the environment with:
+On macOS and Linux, activate the environment with:
 
 ```bash
 source .venv/bin/activate
 ```
+
+PyPI has no wxPython wheel for Linux. See [building on Linux](docs/building.md#linux).
 
 Useful commands are:
 
@@ -53,11 +55,11 @@ safe Home Assistant instance.
 - `src/accessible_ha/gui/`: wxPython frames and dialogs.
 - `src/accessible_ha/homeassistant/`: REST and WebSocket communication.
 - `src/accessible_ha/accessibility/`: restrained screen-reader output.
-- `src/accessible_ha/security/`: operating-system credential storage.
+- `src/accessible_ha/security/`: credential storage and update verification.
 - `src/accessible_ha/updater.py`: release discovery and portable self-update.
 - `tests/`: unit and wxPython interaction tests.
-- `scripts/`: Windows and macOS package builders.
-- `docs/RELEASING.md`: maintainer release procedure.
+- `scripts/`: package builders, smoke test and release signing.
+- `docs/RELEASING.md`: release procedure.
 - `docs/HOME_ASSISTANT_API.md`: supported API operations and compatibility limits.
 
 ## Design principles
@@ -129,6 +131,7 @@ python scripts/build-windows-app.py
 
 ```bash
 python scripts/build-macos-app.py
+python scripts/build-linux-app.py
 ```
 
 Automated GUI tests cannot confirm real speech, focus quality, platform
@@ -159,7 +162,7 @@ A pull request should explain:
 
 Keep unrelated formatting and refactoring out of a behavioural change. Do not
 commit generated `build/`, `dist/` or local environment files. Allow the
-Windows checks to finish before merge. The macOS checks don't run by themselves,
+Windows and Linux checks to finish before merge. The macOS checks don't run by themselves,
 to save Actions minutes: for a change that could affect macOS, choose **Actions,
 CI, Run workflow** on the branch (or `gh workflow run ci.yml --ref BRANCH`) and
 let it finish too. Release work follows the additional
@@ -188,8 +191,7 @@ actual keyboard and spoken experience. Good requests state the user need,
 expected interaction, constraints and a concrete verification method.
 
 Do not ask an AI tool to invent test results, release status, legal notices or
-security guarantees. A human maintainer remains responsible for approving
-credentials, signing, publication and release visibility.
+security guarantees. I approve credentials, signing and releases myself.
 
 ## Signed-update security tests
 
@@ -197,12 +199,12 @@ Updater changes must retain mandatory signature verification in the app and
 helper. Never add trust-on-first-use keys, a remote public-key override, an
 unsigned fallback, arbitrary updater URLs/restart commands, or a TLS bypass.
 Tests must use ephemeral keys patched only into the test process; production
-keys must never include test fixtures. Signing keys belong in the maintainer's
-native vault, and release metadata is signed locally after reviewing packages.
+keys must never include test fixtures. The production key is kept in a native
+vault and in the release workflow's protected `update-signing` environment.
 
 Run `python -m pytest -q`, `python -m pip_audit --skip-editable`, and
 `python -m bandit -r src scripts -lll` after installing `.[dev,audit]` with the
 release constraints. Review lower-severity static findings too; a passing gate
 is not a substitute for reviewing network, filesystem and credential boundaries.
 See [the release procedure](docs/RELEASING.md) and
-[the current release audit](docs/SECURITY_AUDIT_2026-09-30.md).
+[the 30 September audit](docs/SECURITY_AUDIT_2026-09-30.md).

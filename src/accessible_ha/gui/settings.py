@@ -300,6 +300,3 @@ class SettingsDialog(wx.Dialog):
 
     def update_frequency(self) -> str:
         return self.update_frequency_choice.GetStringSelection() or "Startup"
-
-
-ViewSettingsDialog = SettingsDialog

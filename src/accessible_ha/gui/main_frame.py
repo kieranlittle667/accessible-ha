@@ -27,7 +27,7 @@ from accessible_ha.homeassistant.live_controller import LiveEntityController
 from accessible_ha.homeassistant.live_socket import LiveStateSubscription
 from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError, HomeAssistantRestClient
 from accessible_ha.models import ActivityEntry, Entity, EntityCollection, domain_view_label, sort_activity
-from accessible_ha.security.credential_store import CredentialStore, CredentialStoreUnavailable
+from accessible_ha.security.credential_store import CredentialStore
 from accessible_ha import __version__
 from accessible_ha.updater import (
     PROJECT_URL,
@@ -48,7 +48,6 @@ CORE_VIEW_LABELS = (
     "Areas",
     "All entities",
 )
-VIEW_LABELS = CORE_VIEW_LABELS
 VIEW_ORDER_KEY = "view_order_v2"
 HIDDEN_DOMAINS_KEY = "hidden_domains"
 FAVOURITE_ENTITIES_KEY = "favourite_entities"
@@ -259,7 +258,7 @@ class MainFrame(wx.Frame):
         bar.Append(administration, "Ad&ministration")
 
         help_menu = wx.Menu()
-        check_updates = help_menu.Append(-1, "Check for &updates...	Shift+F1")
+        check_updates = help_menu.Append(-1, "Check for &updates...\tShift+F1")
         version_history = help_menu.Append(-1, "&Version history...")
         help_menu.AppendSeparator()
         project_page = help_menu.Append(-1, "accessible-ha on &GitHub")

@@ -1,4 +1,4 @@
-"""Accessible administration records and offline operations."""
+"""Administration items, and the demo and live controllers behind them."""
 
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ class AdministrationItem:
 
 
 class DemoAdministrationController:
-    """Offline administration controller shaped for a future HA-backed adapter."""
+    """Sample administration items for demo mode."""
 
     def __init__(self) -> None:
         self._items = [

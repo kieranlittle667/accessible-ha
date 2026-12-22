@@ -3,8 +3,7 @@ import io
 import json
 from pathlib import Path
 import stat
-import time
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from urllib.request import Request
 from zipfile import ZipFile, ZipInfo
 

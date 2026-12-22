@@ -1,5 +1,9 @@
 # Public-release audit — 30 September 2026
 
+> Update, 22 December 2026: the repository is now public. The Windows downloads
+> for 0.1.0 to 0.1.8, which included `Tolk.dll` and `nvdaControllerClient64.dll`,
+> have been removed. Both files are still in the Git history.
+
 ## Is it ready?
 
 Not quite. The current source has no new confirmed high-severity security

@@ -98,15 +98,6 @@ class HomeAssistantRestClient:
             for item in data
         ]
 
-    def api_status(self) -> object:
-        return self._request("GET", "/api/")
-
-    def services(self) -> list[dict[str, object]]:
-        data = self._request("GET", "/api/services")
-        if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
-            raise HomeAssistantRequestError("Home Assistant returned an invalid service list.")
-        return data
-
     def entity_areas(self) -> dict[str, str]:
         """Resolve explicit entity areas first, then inherited device areas."""
         areas, devices, entities = self._over_websocket(lambda socket: socket.commands([

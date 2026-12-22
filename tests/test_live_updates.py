@@ -1,5 +1,4 @@
 import json
-import threading
 import unittest
 from unittest.mock import Mock, patch
 

@@ -62,10 +62,10 @@ The connection dialog contains:
 
 - **Home Assistant address:** the base URL of your server, not a dashboard or API endpoint.
 - **Home Assistant API token:** alternatively, create a long-lived access token in your Home Assistant user profile and paste it here.
-- **Private certificate file:** optional PEM or CRT certificate for a server using a private certificate authority. Trust is scoped to that address.
+- **Private certificate file:** optional PEM or CRT certificate for a server using a private certificate authority. It's used only for this connection.
 - **Sign in with browser:** opens Home Assistant's login page. The app receives the authorisation result through a short-lived local loopback address.
 
-Browser sign-in stores a refresh token, not your Home Assistant password. Tokens are stored using Windows Credential Manager or macOS Keychain, not in ordinary preferences.
+Browser sign-in stores a refresh token, not your Home Assistant password. Tokens are stored in Windows Credential Manager, macOS Keychain or your Linux desktop keyring, not in ordinary preferences.
 
 HTTPS is recommended. Local HTTP is available after a warning, but exposes tokens and commands on the network. A normal account is sufficient for ordinary controls; administration requires the appropriate Home Assistant permissions.
 
@@ -98,6 +98,7 @@ The Actions menu changes according to the selected item. The status bar shows th
 | Refresh | F5 | Command+R |
 | Settings | Ctrl+, | Command+, |
 | Check for updates | Shift+F1 | Shift+F1 |
+| Exit | Alt+X | Quit in the accessible-ha menu |
 
 ### Entity and administration commands
 
@@ -190,7 +191,7 @@ Confirm the dialog to save changes.
 
 ## Live updates
 
-Entity state changes arrive over a WebSocket while connected. A background refresh every 60 seconds acts as a fallback. If the live connection drops, the app switches to 10-second polling and reports this in the status bar. Polling pauses when minimised. Use Application > Refresh for a manual refresh.
+Entity state changes arrive over a WebSocket while connected. A background refresh every 60 seconds acts as a fallback. If the live connection drops, the app switches to 10-second polling and reports this in the status bar. Logbook is always refreshed every 10 seconds while it's open. Polling pauses when minimised. Use Application > Refresh for a manual refresh.
 
 ## macOS notes
 
@@ -236,6 +237,6 @@ On Mac, accessible-ha checks the download before it quits. From 0.4.7, if macOS 
 
 Report problems on [GitHub](https://github.com/kieranlittle667/accessible-ha/issues). Include your app, Home Assistant, operating system and screen reader versions, what you did and what happened. For entity problems, include the entity type or integration and whether the action works in Home Assistant's web interface.
 
-Update logs are in `Logs/Update.log` on Windows or `~/Library/Logs/accessible-ha/Update.log` on Mac. Remove tokens, private addresses, household details and other personal information before sharing logs.
+Update logs are in `Logs/Update.log` in the app folder on Windows or `~/Library/Logs/accessible-ha/Update.log` on Mac. Remove tokens, private addresses, household details and other personal information before sharing logs.
 
 For security issues, use the [private reporting process](../SECURITY.md). See the [privacy policy](../PRIVACY.md) for information about stored data and network connections.
