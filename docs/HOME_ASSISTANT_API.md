@@ -16,7 +16,7 @@ another address or an unencrypted endpoint. Enter the direct HA base address.
 | Entities | `GET /api/states` | Validated states; native lists and actions |
 | Areas | `config/area_registry/list`, `config/device_registry/list`, `config/entity_registry/list` | One authenticated WebSocket batch; entity area overrides device area; one-minute cache |
 | Entity control | `POST /api/services/{domain}/{service}` | Uses the actual number/select/button domain and supported cover commands |
-| Activity | `GET /api/logbook[/timestamp]` | Ten-second polling of the selected view; newest-first incremental cache capped at 2,000 entries |
+| Activity | `GET /api/logbook[/timestamp]` | Polled every ten seconds while Logbook is open; newest-first incremental cache capped at 2,000 entries |
 | Action descriptions | `get_services` | Native action/target/field selection |
 | Action response data | Service POST with `?return_response` | Requested when service metadata advertises response support; selectable JSON result |
 | Event list | `GET /api/events` | Event types with listeners, shown in the Events tool |
@@ -51,8 +51,9 @@ Mutating operations are never automatically replayed.
 Entity changes are pushed over the `state_changed` subscription while it is
 connected; the selected view is also refreshed every 60 seconds as a safety
 net. If the subscription is lost, polling returns to every ten seconds. Logbook
-is still polled. Only the selected view is polled. Minimising pauses polling; restoring or
-pressing Refresh schedules background work. Lists retain the selected logical
+isn't pushed, so it's always polled every ten seconds. Only the selected view is
+polled. Minimising pauses polling; restoring or pressing Refresh schedules
+background work. Lists retain the selected logical
 item. Entity actions complete asynchronously and schedule a refresh. Background
 results from an old connection do not replace the current connection's state.
 
@@ -68,13 +69,14 @@ may lag area changes by up to a minute while entity views are active.
   the save endpoint; part validation is not a substitute for it.
 - Automatically generated dashboards without saved configuration can report
   that no configuration exists. This client does not take ownership implicitly.
-- Browser sign-in and the live subscription have only been exercised against
-  mocks. Check them against your own Home Assistant before relying on them.
-- Integration setup, Supervisor/add-on management and guided configuration
-  creation/deletion are not implemented. Demo operations only modify sample data.
+- Automated tests use mocks, including for browser sign-in and the live
+  subscription.
+- Integration setup and Supervisor/add-on management are not implemented.
+  Automations and scripts are created and edited as JSON, with no guided editor.
+  Demo operations only modify sample data.
 - Area and device targets are available in Developer Tools; other screens
-  act on one entity. Custom selectors
-  use text fields rather than integration-specific native controls.
+  act on one entity. Custom selectors use text fields rather than
+  integration-specific native controls.
 - A network timeout can occur after HA accepted an action. Check its state before
   repeating a command.
 

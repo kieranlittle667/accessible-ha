@@ -25,7 +25,7 @@ included a pattern scan of reachable local Git history. It was not independent
 penetration testing, native-binary reverse engineering, an audit of Home
 Assistant itself, or certification that all vulnerabilities have been found.
 The existing dirty worktree was preserved; this report describes changes added
-after the [general application audit](AUDIT_2026-09-14.md).
+after a general application audit on the same day.
 
 ## Findings and remediation
 
