@@ -85,7 +85,8 @@ def test_server_error_cannot_echo_token_into_ui_or_logs():
 def test_vault_errors_do_not_display_credentials():
     backend = Mock()
     backend.set_password.side_effect = RuntimeError("cannot write secret-value")
-    with patch.object(CredentialStore, "_keyring", return_value=backend):
+    with patch.object(CredentialStore, "_keyring", return_value=backend), \
+            patch.object(CredentialStore, "_macos_update_or_set_password", return_value=False):
         with pytest.raises(CredentialStoreUnavailable) as error:
             CredentialStore().save_api_token("https://ha.example", "secret-value")
     assert "secret-value" not in str(error.value)
@@ -106,12 +107,12 @@ def test_rest_response_size_is_bounded():
     response = Mock()
     response.__enter__ = Mock(return_value=response)
     response.__exit__ = Mock(return_value=False)
-    response.read.return_value = b" " * (32 * 1024 * 1024 + 1)
+    response.read1.return_value = b" " * (32 * 1024 * 1024 + 1)
     client = HomeAssistantRestClient(ConnectionSettings.create("https://ha.example"), "secret")
     with patch("accessible_ha.homeassistant.rest_client.urlopen", return_value=response):
         with pytest.raises(HomeAssistantRequestError, match="oversized"):
             client.states()
-    response.read.assert_called()  # read in bounded chunks; the cap is what matters
+    response.read1.assert_called()  # read in bounded chunks; the cap is what matters
 
 
 @pytest.mark.parametrize("fragmented", [False, True])

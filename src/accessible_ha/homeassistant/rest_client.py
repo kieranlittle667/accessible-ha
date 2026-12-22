@@ -39,19 +39,19 @@ def _read_with_deadline(response, limit: int, seconds: float) -> bytes:
 
     The socket timeout only limits each wait, so a server sending a byte every
     few seconds could otherwise hold the (uncancellable) request open for ever.
-    A short read means end of body, as http.client reads until amt bytes or EOF.
+    read1 returns whatever has arrived, where read would wait for a full chunk.
     """
     deadline = time.monotonic() + seconds
     parts: list[bytes] = []
     total = 0
     while True:
-        chunk = response.read(min(_CHUNK, limit + 1 - total))
+        chunk = response.read1(min(_CHUNK, limit + 1 - total))
+        if not chunk:
+            return b"".join(parts)
         parts.append(chunk)
         total += len(chunk)
         if total > limit:
             raise HomeAssistantRequestError("Home Assistant returned an oversized REST response.")
-        if len(chunk) < _CHUNK or total >= limit + 1:
-            return b"".join(parts)
         if time.monotonic() > deadline:
             raise HomeAssistantRequestError("Home Assistant took too long to send its response.")
 

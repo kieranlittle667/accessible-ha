@@ -39,7 +39,8 @@ class ConnectionSettings:
             raise ConnectionValidationError("Enter a valid Home Assistant HTTP or HTTPS address.")
         if parsed.username is not None or parsed.password is not None:
             raise ConnectionValidationError("Credentials must not be included in the address.")
-        if parsed.path or parsed.params or parsed.query or parsed.fragment:
+        # urlparse drops an empty query or fragment, so look for the separators themselves.
+        if parsed.path or parsed.params or "?" in normalized or "#" in normalized:
             raise ConnectionValidationError(
                 "Enter only the Home Assistant address, without a path, query, or fragment."
             )

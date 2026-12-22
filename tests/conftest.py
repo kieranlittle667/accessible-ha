@@ -31,3 +31,41 @@ def signed_manifest(monkeypatch):
         return json.dumps({"keyid": keyid, "payload": base64.b64encode(payload).decode(),
                            "signature": base64.b64encode(key.sign(update_manifest.SIGNING_CONTEXT + payload)).decode()}).encode()
     return make
+
+
+@pytest.fixture(scope="session", autouse=True)
+def blocked_vaults():
+    """Block every route to the real credential store, and list any attempts to use one."""
+    import importlib
+
+    import keyring
+    from accessible_ha.security.credential_store import CredentialStore
+
+    attempts = []
+
+    def block(patch, owner, name):
+        def refuse(*_args, **_kwargs):
+            attempts.append(f"{getattr(owner, '__module__', owner.__name__)}: {name}")
+            raise AssertionError("A test tried to use the real credential store.")
+
+        patch.setattr(owner, name, refuse)
+
+    methods = ("get_password", "set_password", "delete_password", "get_credential")
+    with pytest.MonkeyPatch.context() as patch:
+        for name in methods:
+            block(patch, keyring, name)
+        for module, backend in (("Windows", "WinVaultKeyring"), ("macOS", "Keyring"), ("SecretService", "Keyring"),
+                                ("libsecret", "Keyring"), ("kwallet", "DBusKeyring"), ("kwallet", "DBusKeyringKWallet4")):
+            for name in methods:
+                block(patch, getattr(importlib.import_module(f"keyring.backends.{module}"), backend), name)
+        # On a Mac this is tried before the keyring backend.
+        block(patch, CredentialStore, "_macos_update_or_set_password")
+        yield attempts
+
+
+@pytest.fixture(autouse=True)
+def no_real_vault(blocked_vaults):
+    """Fail the test even if the code under test handled the error."""
+    blocked_vaults.clear()
+    yield
+    assert not blocked_vaults, f"Use a fake credential store in this test. It reached {blocked_vaults}."

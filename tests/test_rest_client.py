@@ -13,16 +13,13 @@ from accessible_ha.homeassistant.rest_client import (
 
 class _Response:
     def __init__(self, payload: object) -> None:
-        self.payload = payload
+        self.read1 = io.BytesIO(json.dumps(payload).encode("utf-8")).read1
 
     def __enter__(self):
         return self
 
     def __exit__(self, *_args) -> None:
         return None
-
-    def read(self, limit=-1) -> bytes:
-        return json.dumps(self.payload).encode("utf-8")
 
 
 class RestClientTests(unittest.TestCase):

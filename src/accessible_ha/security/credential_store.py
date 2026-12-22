@@ -71,7 +71,10 @@ class CredentialStore:
 
     def _delete_password(self, service: str, account: str) -> None:
         try:
-            self._keyring().delete_password(service, account)
+            keyring = self._keyring()
+            # Every backend raises when asked to delete an entry that isn't there.
+            if keyring.get_password(service, account) is not None:
+                keyring.delete_password(service, account)
         except CredentialStoreUnavailable:
             raise
         except Exception as error:
@@ -158,8 +161,7 @@ class CredentialStore:
 
     def _delete_legacy_password(self, account: str) -> None:
         try:
-            if self._get_password(self.LEGACY_SERVICE_NAME, account) is not None:
-                self._delete_password(self.LEGACY_SERVICE_NAME, account)
+            self._delete_password(self.LEGACY_SERVICE_NAME, account)
         except CredentialStoreUnavailable:
             # The current credential operation already succeeded. A legacy vault
             # cleanup failure must not make the user lose access to the new entry.

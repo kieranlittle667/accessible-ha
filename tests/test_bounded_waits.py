@@ -17,7 +17,7 @@ from tests.wx_test_app import get_wx_app
 class _Trickle:
     """Returns full chunks forever, as a server that never finishes would."""
 
-    def read(self, amount):
+    def read1(self, amount):
         return b"x" * amount
 
 
