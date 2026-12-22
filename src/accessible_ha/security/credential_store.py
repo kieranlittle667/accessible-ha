@@ -1,4 +1,4 @@
-"""Store Home Assistant refresh tokens through the operating system vault."""
+"""Store Home Assistant credentials through the operating system vault."""
 
 from __future__ import annotations
 
@@ -23,9 +23,8 @@ def _vault_problem(error: Exception, action: str) -> str:
 class CredentialStore:
     """Persist Home Assistant credentials directly in the OS credential vault.
 
-    Browser OAuth will retain refresh tokens; the development connection flow
-    may retain a user-supplied API token. This class deliberately has no
-    filesystem storage path.
+    These are browser sign-in refresh tokens and API tokens. This class
+    deliberately has no filesystem storage path.
     """
 
     SERVICE_NAME = "accessible-ha"

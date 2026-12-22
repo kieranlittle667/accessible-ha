@@ -9,11 +9,9 @@ import plistlib
 import shutil
 import struct
 import subprocess
-import sys
 import threading
 from types import SimpleNamespace
 from unittest.mock import Mock
-from zipfile import ZipFile
 
 import pytest
 

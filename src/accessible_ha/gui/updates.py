@@ -1,4 +1,4 @@
-﻿"""Accessible dialogs for release updates and version history."""
+"""Accessible dialogs for release updates and version history."""
 
 from __future__ import annotations
 

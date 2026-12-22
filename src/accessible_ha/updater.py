@@ -32,7 +32,6 @@ from accessible_ha.security import macos_update
 PROJECT_URL = "https://github.com/kieranlittle667/accessible-ha"
 RELEASES_API_URL = "https://api.github.com/repos/kieranlittle667/accessible-ha/releases?per_page=100"
 APP_NAME = "accessible-ha"
-LEGACY_APP_NAME = "Accessible Home Assistant"
 USER_AGENT = f"{APP_NAME}/{__version__} updater"
 PRESERVED_NAMES = frozenset({"Backups", "Config", "Logs", "Settings"})
 FILE_WAIT_SECONDS = 30

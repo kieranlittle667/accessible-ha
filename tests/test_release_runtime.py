@@ -45,8 +45,10 @@ def test_release_workflow_runs_from_main(monkeypatch):
     monkeypatch.setattr(sys, 'argv', ['check-release.py'])
     monkeypatch.setattr(module.platform, 'python_version', lambda: pinned)
     monkeypatch.setenv('GITHUB_REF', 'refs/heads/main')
-    monkeypatch.setattr(module.subprocess, 'run', Mock())
+    run = Mock()
+    monkeypatch.setattr(module.subprocess, 'run', run)
     module.main()
+    assert run.call_args.args[0] == ['git', 'merge-base', '--is-ancestor', 'HEAD', 'origin/main']
 
 
 def test_other_branches_cannot_release(monkeypatch):

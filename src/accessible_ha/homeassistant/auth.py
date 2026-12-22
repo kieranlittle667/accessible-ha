@@ -80,9 +80,6 @@ class HomeAssistantOAuth:
         )
 
 
-REFRESH_TOKEN_NAME = "accessible-ha"
-
-
 def _post_token_form(connection: ConnectionSettings, fields: dict[str, str]) -> dict[str, object]:
     request = Request(
         f"{connection.base_url}/auth/token",
