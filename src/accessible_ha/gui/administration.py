@@ -321,11 +321,15 @@ class AdministrationDialog(wx.Dialog):
 
 
 class LiveAdministrationDialog(wx.Dialog):
+    EMPTY = {"Repairs": "No repairs needed.", "Maintenance": "No unavailable entities."}
+
     def __init__(
         self,
         parent: wx.Window,
         controller: LiveAdministrationController,
         announce: Callable[[str], None],
+        section: str = LIVE_ADMIN_SECTIONS[0],
+        item_id: str | None = None,
     ) -> None:
         super().__init__(parent, title="Administration Centre", size=(760, 610))
         self.controller = controller
@@ -338,7 +342,7 @@ class LiveAdministrationDialog(wx.Dialog):
         categories.Add(wx.StaticText(self, label="&Manage:"), 0, wx.BOTTOM, 4)
         self.section = wx.ListBox(self, choices=list(LIVE_ADMIN_SECTIONS), style=wx.LB_SINGLE)
         self.section.SetName("Administration categories")
-        self.section.SetSelection(0)
+        self.section.SetStringSelection(section)
         categories.Add(self.section, 1, wx.EXPAND)
         columns.Add(categories, 0, wx.ALL | wx.EXPAND, 10)
         records = wx.BoxSizer(wx.VERTICAL)
@@ -402,8 +406,9 @@ class LiveAdministrationDialog(wx.Dialog):
         self.refresh_button.Bind(wx.EVT_BUTTON, self.on_refresh)
         close_button.Bind(wx.EVT_BUTTON, lambda _event: self.EndModal(wx.ID_CLOSE))
         self.Bind(wx.EVT_CLOSE, lambda _event: self.EndModal(wx.ID_CLOSE))
-        self.refresh_items()
-        self.section.SetFocus()
+        self.refresh_items(item_id)
+        # Opened at an item, start on it. Otherwise start with the categories.
+        (self.section if item_id is None else self.list).SetFocus()
 
     def selected_section(self) -> str:
         return self.section.GetStringSelection()
@@ -413,6 +418,9 @@ class LiveAdministrationDialog(wx.Dialog):
         if index == wx.NOT_FOUND or index >= len(self.items):
             return None
         return self.items[index]
+
+    def _empty_text(self) -> str:
+        return self.EMPTY.get(self.selected_section(), "No items in this category.")
 
     def refresh_items(self, keep_id: str | None = None) -> None:
         self.section_pause.cancel()
@@ -436,7 +444,7 @@ class LiveAdministrationDialog(wx.Dialog):
         if item is not None:
             self.details.SetValue(item.configuration_text())
         else:
-            self.details.SetValue("Loading..." if self._loading else "No items in this category.")
+            self.details.SetValue("Loading..." if self._loading else self._empty_text())
         self.edit_button.Enable(bool(item and self.controller.can_edit(item)))
         self.trace_button.Enable(bool(item and self.controller.can_trace(item)))
 
@@ -469,7 +477,7 @@ class LiveAdministrationDialog(wx.Dialog):
             if error is not None:
                 show_status(self.status, str(error))
             elif not self.items and self.list.HasFocus():
-                self.announce("No items in this category.")
+                self.announce(self._empty_text())
 
         load_in_background(self, lambda: self.controller.items(section), loaded)
 

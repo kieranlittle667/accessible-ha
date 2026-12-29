@@ -12,7 +12,7 @@ import wx
 from accessible_ha.accessibility.speech import ScreenReaderOutput
 from accessible_ha.administration import DemoAdministrationController
 from accessible_ha.demo import BlankEntityController, DemoEntityController
-from accessible_ha.gui.lists import MENU_TYPEAHEAD_RESET_SECONDS, TypeAhead
+from accessible_ha.gui.lists import MENU_TYPEAHEAD_RESET_SECONDS, TypeAhead, load_in_background
 from accessible_ha.gui.settings import HotkeyValidationError, parse_global_hotkey
 from accessible_ha.homeassistant.auth import (
     HomeAssistantOAuth,
@@ -26,6 +26,7 @@ from accessible_ha.homeassistant.connection import ConnectionSettings, Connectio
 from accessible_ha.homeassistant.live_controller import LiveEntityController
 from accessible_ha.homeassistant.live_socket import LiveStateSubscription
 from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError, HomeAssistantRestClient
+from accessible_ha.maintenance import SummaryRow, startup_summary
 from accessible_ha.models import ActivityEntry, Entity, EntityCollection, domain_view_label, sort_activity
 from accessible_ha.security.credential_store import CredentialStore
 from accessible_ha import __version__
@@ -65,8 +66,9 @@ LIVE_UPDATE_DEBOUNCE_MS = 300
 VIEW_LOAD_DELAY_MS = 150
 VIEW_LOAD_STEP_MS = 10
 VIEW_LOAD_ROWS = 100
-# How often a scheduled check looks again for a moment to offer an update.
+# How often an update offer or the startup summary looks again for a moment to appear.
 UPDATE_OFFER_RETRY_MS = 5_000
+STARTUP_SUMMARY_KEY = "startup_summary"
 UPDATE_CHECK_FREQUENCY_KEY = "update_check_frequency"
 LAST_UPDATE_CHECK_KEY = "last_update_check_utc"
 UPDATE_CHECK_INTERVALS = {
@@ -139,6 +141,8 @@ class MainFrame(wx.Frame):
         self.view_load_timer = wx.Timer(self)
         self.update_check_in_progress = False
         self.pending_update_offer: wx.CallLater | None = None
+        self.startup_summary_done = False  # it's shown for the first connection only
+        self.pending_startup_summary: wx.CallLater | None = None
         self.auto_refresh_in_progress = False
         self.pending_auto_refresh_view: str | None = None
         self.pending_auto_refresh_manual = False
@@ -1345,6 +1349,7 @@ class MainFrame(wx.Frame):
             self.hidden_domains,
             self.global_hotkey_text,
             self.config.Read(UPDATE_CHECK_FREQUENCY_KEY, "Startup"),
+            self._startup_summary_options(),
         )
         if dialog.ShowModal() == wx.ID_OK:
             self.hidden_domains = dialog.hidden_domains()
@@ -1354,6 +1359,7 @@ class MainFrame(wx.Frame):
             frequency = dialog.update_frequency()
             frequency_changed = frequency != self.config.Read(UPDATE_CHECK_FREQUENCY_KEY, "Startup")
             self.config.Write(UPDATE_CHECK_FREQUENCY_KEY, frequency)
+            self.config.Write(STARTUP_SUMMARY_KEY, "|".join(sorted(dialog.startup_summary())))
             self.config.Flush()
             if frequency_changed:
                 self.start_automatic_update_checks()
@@ -1427,6 +1433,63 @@ class MainFrame(wx.Frame):
         self._start_live_updates()
         message = f"Connected to Home Assistant. Loaded {len(collection.all())} entities."
         self._set_connection_status(message, announce)
+        self._begin_startup_summary()
+
+    def _startup_summary_options(self) -> set[str]:
+        return {option for option in self.config.Read(STARTUP_SUMMARY_KEY, "repairs|updates").split("|") if option}
+
+    def _begin_startup_summary(self) -> None:
+        """Look for what needs attention, the first time the app connects."""
+        wanted, controller = self._startup_summary_options(), self.controller
+        if self.startup_summary_done:
+            return
+        self.startup_summary_done = True
+        if not wanted:
+            return
+
+        def loaded(result: tuple[list[SummaryRow], str] | None, _error: Exception | None) -> None:
+            rows, problem = result or ([], "")
+            if problem and not self.closing:
+                self.status_bar.SetStatusText(problem)
+            self._show_startup_summary(controller, rows)
+
+        load_in_background(self, lambda: startup_summary(controller, wanted), loaded)
+
+    def _show_startup_summary(self, controller, rows: list[SummaryRow]) -> None:
+        from accessible_ha.gui.summary import StartupSummaryDialog
+
+        self.pending_startup_summary = None
+        if self.closing or not rows or controller is not self.controller:
+            return
+        if not self.IsActive() or self._dialog_is_open():
+            # Don't take focus from another app or a dialog in use. Wait to be back in this window.
+            self.pending_startup_summary = wx.CallLater(
+                UPDATE_OFFER_RETRY_MS, self._show_startup_summary, controller, rows
+            )
+            return
+        dialog = StartupSummaryDialog(self, rows)
+        chosen = dialog.selected_row() if dialog.ShowModal() == wx.ID_OPEN else None
+        dialog.Destroy()
+        if chosen is None:
+            return
+        if chosen.section == "Updates":
+            self._go_to_update(chosen.item_id)
+        else:
+            self.on_administration(None, chosen.section, chosen.item_id)
+
+    def _go_to_update(self, entity_id: str) -> None:
+        view = domain_view_label("update")
+        if view not in self.view_order:
+            message = "The Updates view is hidden. You can show it in Settings."
+            self.status_bar.SetStatusText(message)
+            self.announce_after_focus(message)
+            return
+        self.go_to_view(self.view_order.index(view))
+        index = next((index for index, item in enumerate(self.items)
+                      if isinstance(item, Entity) and item.entity_id == entity_id), None)
+        if index is not None:
+            self.item_list.SetSelection(index)
+            self.on_selection(None)
 
     def _set_connection_status(self, message: str, announce: bool) -> None:
         if self.closing:
@@ -1511,7 +1574,9 @@ class MainFrame(wx.Frame):
             return
         self._connect_live(settings)
 
-    def on_administration(self, _event: wx.CommandEvent) -> None:
+    def on_administration(
+        self, _event: wx.CommandEvent | None, section: str = "Dashboards", item_id: str | None = None
+    ) -> None:
         from accessible_ha.administration import LiveAdministrationController
         from accessible_ha.gui.administration import AdministrationDialog, LiveAdministrationDialog
 
@@ -1520,6 +1585,8 @@ class MainFrame(wx.Frame):
                 self,
                 LiveAdministrationController(self.controller),
                 self.announce_after_focus,
+                section,
+                item_id,
             )
         elif isinstance(self.controller, BlankEntityController):
             message = "Connect to Home Assistant before using Administration."
@@ -1804,6 +1871,9 @@ class MainFrame(wx.Frame):
         if self.pending_update_offer is not None:
             self.pending_update_offer.Stop()
             self.pending_update_offer = None
+        if self.pending_startup_summary is not None:
+            self.pending_startup_summary.Stop()
+            self.pending_startup_summary = None
         self._stop_live_updates()
         if self.global_hotkey_registered:
             self.UnregisterHotKey(self.global_hotkey_id)

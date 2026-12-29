@@ -13,6 +13,7 @@ accessible-ha is a keyboard and screen-reader friendly desktop client for Home A
 - [Favourites and views](#favourites-and-views)
 - [History and calendars](#history-and-calendars)
 - [Ask Assist](#ask-assist)
+- [Startup summary](#startup-summary)
 - [Administration centre](#administration-centre)
 - [Developer tools](#developer-tools)
 - [Settings](#settings)
@@ -153,6 +154,14 @@ For a calendar, choose **View upcoming events** to list events for the next 14 d
 
 Press Ctrl+Shift+S (Command+Shift+S on Mac), or choose Actions > Ask Assist. Enter a request for your configured Home Assistant conversation agent and read its response. Assist capabilities depend on the server and agent configuration.
 
+## Startup summary
+
+When accessible-ha first connects, it lists any repairs and Home Assistant updates that need attention. It doesn't appear if there's nothing to show, and it waits until you're in the main window with no other dialog open.
+
+Select an item to read its details, or press Enter to go to it. Repairs open in the Administration centre and updates open in the Updates view. Press Escape to close the summary.
+
+Ignored repairs aren't included. Choose what is in Settings.
+
 ## Administration centre
 
 Open Administration > Administration centre. Choose a category from Manage, select an item and review its details. Use Tab to reach available commands.
@@ -162,7 +171,8 @@ The connected administration centre provides:
 - **Dashboards:** view and edit supported JSON configuration. YAML dashboards are read-only.
 - **Automations and scripts:** create, edit, run, enable or disable and delete where supported; view automation traces.
 - **Notifications:** review and dismiss persistent notifications.
-- **Repairs:** review repair issues.
+- **Repairs:** read each repair's description, severity and integration. Fixing one still has to be done in Home Assistant.
+- **Maintenance:** see which entities are unavailable, grouped by integration. Entities the integration hasn't supplied since Home Assistant started are listed separately, as it may have failed to load or they may no longer exist.
 - **System information:** inspect server information.
 - **Logs:** review warnings and the Home Assistant log.
 
@@ -186,6 +196,7 @@ Open Navigation > Settings (Ctrl+, on Windows or Command+, on Mac).
 - **Entity type views:** select which views are shown using Toggle shown or hidden.
 - **Global shortcut:** choose or configure a shortcut to bring accessible-ha to the foreground. Registration depends on the platform and whether another app already uses the shortcut.
 - **Automatically check GitHub for app updates:** choose Startup, Hourly, Every 6 hours, Every 12 hours, Daily, Weekly or Never.
+- **After connecting:** choose whether the startup summary shows repairs, available Home Assistant updates and unavailable entities. Clear all three check boxes to turn it off.
 
 Confirm the dialog to save changes.
 
