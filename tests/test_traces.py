@@ -7,7 +7,7 @@ from accessible_ha.administration import LiveAdministrationController, describe_
 from accessible_ha.gui.administration import TraceDialog
 from accessible_ha.homeassistant.websocket_commands import get_trace, list_traces
 from accessible_ha.models import Entity, EntityCollection
-from tests.wx_test_app import get_wx_app
+from tests.wx_test_app import get_wx_app, wait_until
 
 RUNS = [
     {"run_id": "1", "timestamp": {"start": "2026-12-06T08:00:00+00:00"}, "script_execution": "finished", "last_step": "action/0"},
@@ -86,6 +86,7 @@ class TraceDialogTests(unittest.TestCase):
         item = controller.items("Automations")[0]
         parent = wx.Frame(None)
         dialog = TraceDialog(parent, controller, item, sorted(RUNS, key=lambda r: r["run_id"], reverse=True))
+        wait_until(lambda: "Loading" not in dialog.details.GetValue())
         self.assertIn("condition not met", dialog.details.GetValue())
         dialog.Destroy()
         parent.Destroy()

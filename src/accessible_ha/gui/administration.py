@@ -17,6 +17,9 @@ from accessible_ha.administration import (
     trace_label,
 )
 from accessible_ha.gui.dialogs import AccessibleDialog, show_status
+from accessible_ha.gui.lists import (
+    MENU_TYPEAHEAD_RESET_SECONDS, AfterPause, load_in_background, set_rows, type_to_find,
+)
 from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError
 
 
@@ -128,7 +131,9 @@ class TraceDialog(wx.Dialog):
         self.SetSizer(sizer)
         self.SetEscapeId(wx.ID_CLOSE)
         self.CentreOnParent()
-        self.run_list.Bind(wx.EVT_LISTBOX, lambda _event: self.show_selected())
+        self._loading: object | None = None  # identifies the trace being waited for
+        self.run_pause = AfterPause(self, self.show_selected)
+        self.run_list.Bind(wx.EVT_LISTBOX, self.on_run_change)
         close_button.Bind(wx.EVT_BUTTON, lambda _event: self.EndModal(wx.ID_CLOSE))
         self.Bind(wx.EVT_CLOSE, lambda _event: self.EndModal(wx.ID_CLOSE))
         if runs:
@@ -136,18 +141,31 @@ class TraceDialog(wx.Dialog):
             self.show_selected()
         self.run_list.SetFocus()
 
+    def on_run_change(self, _event: wx.CommandEvent) -> None:
+        self._loading = None  # a trace still on its way is for another run
+        self.details.SetValue("Loading trace...")
+        self.run_pause.request()
+
     def show_selected(self) -> None:
         index = self.run_list.GetSelection()
         if index == wx.NOT_FOUND or index >= len(self.runs):
             return
         run_id = str(self.runs[index]["run_id"])
-        try:
-            self.details.SetValue(run_network_task(
-                self, lambda: self.controller.trace_text(self.item, run_id), "Loading trace..."))
-            show_status(self.status, "")
-        except (HomeAssistantRequestError, ValueError) as error:
-            self.details.SetValue("")
-            show_status(self.status, str(error))
+        self._loading = loading = object()
+        self.details.SetValue("Loading trace...")
+
+        def loaded(text: str | None, error: Exception | None) -> None:
+            if self._loading is not loading:
+                return
+            self._loading = None
+            self.details.SetValue(text or "")
+            if error is not None:
+                show_status(self.status, str(error))
+            else:
+                # The text changing isn't read out, so say so if that's where the focus is.
+                show_status(self.status, "Trace loaded." if self.details.HasFocus() else "")
+
+        load_in_background(self, lambda: self.controller.trace_text(self.item, run_id), loaded)
 
 
 class AdministrationDialog(wx.Dialog):
@@ -211,6 +229,7 @@ class AdministrationDialog(wx.Dialog):
         self.section.Bind(wx.EVT_CHOICE, self.on_section_change)
         self.list.Bind(wx.EVT_LISTBOX, self.on_item_change)
         self.list.Bind(wx.EVT_LISTBOX_DCLICK, self.on_edit)
+        type_to_find(self.list)
         self.add_button.Bind(wx.EVT_BUTTON, self.on_add)
         self.edit_button.Bind(wx.EVT_BUTTON, self.on_edit)
         self.delete_button.Bind(wx.EVT_BUTTON, self.on_delete)
@@ -365,8 +384,12 @@ class LiveAdministrationDialog(wx.Dialog):
         self.SetSizer(sizer)
         self.SetEscapeId(wx.ID_CLOSE)
         self.CentreOnParent()
+        self._loading: object | None = None  # identifies the category being waited for
+        self.section_pause = AfterPause(self, self._load_section)
         self.section.Bind(wx.EVT_LISTBOX, self.on_section_change)
         self.list.Bind(wx.EVT_LISTBOX, self.on_item_change)
+        type_to_find(self.section, MENU_TYPEAHEAD_RESET_SECONDS)
+        type_to_find(self.list)
         self.edit_button.Bind(wx.EVT_BUTTON, self.on_edit)
         self.trace_button.Bind(wx.EVT_BUTTON, self.on_traces)
 
@@ -392,6 +415,8 @@ class LiveAdministrationDialog(wx.Dialog):
         return self.items[index]
 
     def refresh_items(self, keep_id: str | None = None) -> None:
+        self.section_pause.cancel()
+        self._loading = None
         try:
             section = self.selected_section()
             self.items = run_network_task(self, lambda: self.controller.items(section), "Loading administration...")
@@ -399,18 +424,19 @@ class LiveAdministrationDialog(wx.Dialog):
             self.items = []
             self.status.SetLabel(str(error))
             self.announce(str(error))
-        self.list.Set([item.spoken_label() for item in self.items])
-        if self.items:
-            index = next(
-                (index for index, item in enumerate(self.items) if item.item_id == keep_id),
-                0,
-            )
-            self.list.SetSelection(index)
+        self._show_items(keep_id)
+
+    def _show_items(self, keep_id: str | None = None) -> None:
+        index = next((index for index, item in enumerate(self.items) if item.item_id == keep_id), 0)
+        set_rows(self.list, [item.spoken_label() for item in self.items], index if self.items else wx.NOT_FOUND)
         self.show_details()
 
     def show_details(self) -> None:
         item = self.selected_item()
-        self.details.SetValue(item.configuration_text() if item else "No items in this category.")
+        if item is not None:
+            self.details.SetValue(item.configuration_text())
+        else:
+            self.details.SetValue("Loading..." if self._loading else "No items in this category.")
         self.edit_button.Enable(bool(item and self.controller.can_edit(item)))
         self.trace_button.Enable(bool(item and self.controller.can_trace(item)))
 
@@ -423,7 +449,29 @@ class LiveAdministrationDialog(wx.Dialog):
         self.dismiss_button.Enable(bool(item and self.controller.can_dismiss(item)))
 
     def on_section_change(self, _event: wx.CommandEvent) -> None:
-        self.refresh_items()
+        """Load the category once the user stops on it, without a dialog in the way."""
+        self._loading = object()  # whatever is still on its way is for another category
+        self.items = []
+        self.status.SetLabel("")
+        set_rows(self.list, ["Loading..."], 0)
+        self.show_details()
+        self.section_pause.request()
+
+    def _load_section(self) -> None:
+        section, loading = self.selected_section(), self._loading
+
+        def loaded(items: list[AdministrationItem] | None, error: Exception | None) -> None:
+            if self._loading is not loading:
+                return
+            self._loading = None
+            self.items = items or []
+            self._show_items()
+            if error is not None:
+                show_status(self.status, str(error))
+            elif not self.items and self.list.HasFocus():
+                self.announce("No items in this category.")
+
+        load_in_background(self, lambda: self.controller.items(section), loaded)
 
     def on_item_change(self, _event: wx.CommandEvent) -> None:
         self.show_details()
