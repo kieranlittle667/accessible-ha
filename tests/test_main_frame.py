@@ -331,6 +331,27 @@ class MainFrameTests(unittest.TestCase):
         self.assertEqual(visited, ["Scenes", "Scripts", "Sensors", "Switches", "Scenes"])
         frame.Destroy()
 
+    def test_a_letter_after_a_short_pause_starts_a_new_name(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
+        frame.views.Set(["All entities", "Areas", "Assist satellites", "Scenes", "Scripts"])
+        for gap, expected in ((0.3, "Assist satellites"), (0.6, "Scenes")):
+            with self.subTest(gap=gap):
+                frame.typeahead_text = ""
+                frame.views.SetSelection(4)
+                frame._select_by_typeahead(frame.views, "a", now=1.0)
+                self.assertEqual(frame.views.GetStringSelection(), "All entities")
+                frame._select_by_typeahead(frame.views, "s", now=1.0 + gap)
+                self.assertEqual(frame.views.GetStringSelection(), expected)
+        frame.Destroy()
+
+    def test_space_does_not_run_an_action_after_a_short_pause_in_typing(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
+        frame._select_by_typeahead(frame.item_list, "f", now=1.0)
+        self.assertTrue(frame._typeahead_in_progress(frame.item_list, now=1.8))
+        frame.Destroy()
+
     def _long_view_frame(self, count=250):
         controller = LiveEntityController(DummyClient())
         controller.refresh()

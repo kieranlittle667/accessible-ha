@@ -76,7 +76,10 @@ UPDATE_CHECK_INTERVALS = {
     "Daily": timedelta(days=1),
     "Weekly": timedelta(days=7),
 }
-TYPEAHEAD_RESET_SECONDS = 1.0
+# A letter typed after this long starts a new name instead of adding to the last one.
+TYPEAHEAD_RESET_SECONDS = 0.5
+# Space waits longer before it runs an action again, in case of a pause in typing a name.
+TYPEAHEAD_SPACE_SECONDS = 1.0
 
 
 class MainFrame(wx.Frame):
@@ -856,7 +859,7 @@ class MainFrame(wx.Frame):
         if self.typeahead_last_at is None:
             return False
         current_time = time.monotonic() if now is None else now
-        return current_time - self.typeahead_last_at <= TYPEAHEAD_RESET_SECONDS
+        return current_time - self.typeahead_last_at <= TYPEAHEAD_SPACE_SECONDS
 
     def _handle_typeahead_key(self, event: wx.KeyEvent, target: wx.ListBox) -> bool:
         if event.ControlDown() or event.AltDown() or event.MetaDown():
