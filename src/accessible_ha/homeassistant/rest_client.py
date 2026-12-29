@@ -13,7 +13,9 @@ from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_ope
 
 from accessible_ha.homeassistant.connection import ConnectionSettings
 from accessible_ha.models import ActivityEntry, Entity
-from accessible_ha.homeassistant.websocket_commands import get_services, get_system_log, process_conversation
+from accessible_ha.homeassistant.websocket_commands import (
+    get_services, get_system_log, get_translations, process_conversation,
+)
 
 
 class HomeAssistantRequestError(RuntimeError):
@@ -72,6 +74,7 @@ class HomeAssistantRestClient:
         # Filled by entity_areas() from the same registry read.
         self.hidden_entity_ids: set[str] = set()
         self.entity_categories: dict[str, str] = {}
+        self.entity_platforms: dict[str, str] = {}  # the integration each entity belongs to
         # Browser sign-in tokens expire after 30 minutes; this fetches a new one.
         self._token_refresher = token_refresher
 
@@ -115,6 +118,7 @@ class HomeAssistantRestClient:
         result = {}
         hidden: set[str] = set()
         categories: dict[str, str] = {}
+        platforms: dict[str, str] = {}
         for row in entities:
             if not isinstance(row, dict) or not isinstance(row.get("entity_id"), str):
                 continue
@@ -122,6 +126,8 @@ class HomeAssistantRestClient:
                 hidden.add(row["entity_id"])
             if isinstance(row.get("entity_category"), str) and row["entity_category"]:
                 categories[row["entity_id"]] = row["entity_category"]
+            if isinstance(row.get("platform"), str):
+                platforms[row["entity_id"]] = row["platform"]
             device_id = row.get("device_id")
             inherited = device_areas.get(device_id) if isinstance(device_id, str) else None
             area_id = row.get("area_id") or inherited
@@ -129,6 +135,7 @@ class HomeAssistantRestClient:
                 result[row["entity_id"]] = area_names[area_id]
         self.hidden_entity_ids = hidden
         self.entity_categories = categories
+        self.entity_platforms = platforms
         return result
 
     def target_registries(self) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
@@ -338,6 +345,14 @@ class HomeAssistantRestClient:
 
     def websocket_command(self, command: dict[str, object]) -> object:
         return self._over_websocket(lambda socket: socket.command(command))
+
+    def translations(self, category: str, integrations: list[str]) -> dict[str, str]:
+        """Home Assistant's English texts of one kind, such as repair issues, by key."""
+        data = self.websocket_command(get_translations(1, category, integrations))
+        resources = data.get("resources") if isinstance(data, dict) else None
+        if not isinstance(resources, dict):
+            raise HomeAssistantRequestError("Home Assistant returned invalid translations.")
+        return {key: text for key, text in resources.items() if isinstance(text, str)}
 
     @property
     def token_renewer(self) -> Callable[[], None] | None:

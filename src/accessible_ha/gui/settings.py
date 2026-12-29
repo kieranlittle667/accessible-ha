@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
+
 import wx
 
 from accessible_ha.gui.dialogs import show_status
@@ -12,6 +14,12 @@ from accessible_ha.models import domain_view_label
 HOTKEY_DISABLED_LABEL = "Disabled, no global shortcut"
 HOTKEY_PRESETS = ("Ctrl+Alt+H", "Ctrl+Shift+H", "Ctrl+Alt+A", "Ctrl+Shift+F12")
 UPDATE_CHECK_FREQUENCIES = ("Startup", "Hourly", "Every 6 hours", "Every 12 hours", "Daily", "Weekly", "Never")
+# What the summary shown after connecting can include, with the label of its check box.
+STARTUP_SUMMARY_OPTIONS = (
+    ("repairs", "After connecting, show &repairs"),
+    ("updates", "After connecting, show &available Home Assistant updates"),
+    ("unavailable", "After connecting, show u&navailable entities"),
+)
 CUSTOM_MODIFIERS = ("Ctrl", "Alt", "Shift")
 CUSTOM_KEYS = tuple("ABCDEFGHIJKLMNOPQRSTUVWXYZ") + tuple("0123456789") + tuple(
     f"F{number}" for number in range(1, 13)
@@ -175,8 +183,9 @@ class SettingsDialog(wx.Dialog):
         hidden_domains: set[str],
         global_hotkey: str = "",
         update_frequency: str = "Startup",
+        startup_summary: Collection[str] = (),
     ) -> None:
-        super().__init__(parent, title="Settings", size=(620, 680))
+        super().__init__(parent, title="Settings", size=(620, 780))
         self.domains = domains
         self._hidden_domains = set(hidden_domains)
         sizer = wx.BoxSizer(wx.VERTICAL)
@@ -234,6 +243,12 @@ class SettingsDialog(wx.Dialog):
         selection = self.update_frequency_choice.FindString(update_frequency)
         self.update_frequency_choice.SetSelection(selection if selection != wx.NOT_FOUND else 0)
         sizer.Add(self.update_frequency_choice, 0, wx.ALL | wx.EXPAND, 10)
+        self.summary_boxes: dict[str, wx.CheckBox] = {}
+        for option, label in STARTUP_SUMMARY_OPTIONS:
+            box = wx.CheckBox(self, label=label)
+            box.SetValue(option in startup_summary)
+            sizer.Add(box, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+            self.summary_boxes[option] = box
         buttons = self.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL)
         sizer.Add(buttons, 0, wx.ALL | wx.ALIGN_RIGHT, 10)
         self.SetSizer(sizer)
@@ -306,3 +321,6 @@ class SettingsDialog(wx.Dialog):
 
     def update_frequency(self) -> str:
         return self.update_frequency_choice.GetStringSelection() or "Startup"
+
+    def startup_summary(self) -> set[str]:
+        return {option for option, box in self.summary_boxes.items() if box.GetValue()}

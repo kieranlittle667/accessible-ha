@@ -17,12 +17,12 @@ from accessible_ha.homeassistant.websocket_commands import (
     list_traces,
 
     get_persistent_notifications,
-    list_repairs,
     list_lovelace_dashboards,
     save_lovelace_configuration,
     validate_automation_parts,
     validate_config_parts,
 )
+from accessible_ha.maintenance import load_repairs, unavailable_entities
 from accessible_ha.models import Entity
 
 
@@ -33,6 +33,7 @@ LIVE_ADMIN_SECTIONS = (
     "Scripts",
     "Notifications",
     "Repairs",
+    "Maintenance",
     "System information",
     "Logs",
 )
@@ -191,6 +192,8 @@ class LiveAdministrationController:
             return self._notification_items()
         if section == "Repairs":
             return self._repair_items()
+        if section == "Maintenance":
+            return self._maintenance_items()
         if section == "System information":
             return [
                 AdministrationItem(
@@ -261,31 +264,17 @@ class LiveAdministrationController:
         return f"Notification dismissed. {item.name}."
 
     def _repair_items(self) -> list[AdministrationItem]:
-        data = self.controller.client.websocket_command(list_repairs(1))
-        issues = data.get("issues") if isinstance(data, dict) else None
-        if not isinstance(issues, list):
-            raise HomeAssistantRequestError("Home Assistant returned an invalid repairs list.")
-        items = []
-        for issue in issues:
-            if not isinstance(issue, dict):
-                continue
-            domain = str(issue.get("domain") or "unknown")
-            key = str(issue.get("translation_key") or issue.get("issue_id") or "issue")
-            severity = str(issue.get("severity") or "unknown")
-            notes = [f"{domain}: {key.replace('_', ' ')}", f"Severity: {severity}"]
-            if issue.get("ignored"):
-                notes.append("Ignored")
-            if issue.get("is_fixable"):
-                notes.append("Can be fixed from Home Assistant's Repairs page")
-            if issue.get("breaks_in_ha_version"):
-                notes.append(f"Stops working in Home Assistant {issue['breaks_in_ha_version']}")
-            if issue.get("learn_more_url"):
-                notes.append(f"More information: {issue['learn_more_url']}")
-            items.append(AdministrationItem(
-                f"{domain}/{issue.get('issue_id', key)}", "Repairs", f"{domain}: {key.replace('_', ' ')}",
-                severity, dict(issue), "\n".join(notes),
-            ))
-        return items
+        return [
+            AdministrationItem(repair.item_id, "Repairs", repair.title, repair.summary, repair.issue, repair.details)
+            for repair in load_repairs(self.controller.client)
+        ]
+
+    def _maintenance_items(self) -> list[AdministrationItem]:
+        groups = unavailable_entities(self.controller.client, self.controller.cached_entities().all())
+        return [
+            AdministrationItem(group.integration, "Maintenance", group.name, group.summary, {}, group.details())
+            for group in groups
+        ]
 
     def can_edit(self, item: AdministrationItem) -> bool:
         if item.section == "Dashboards":

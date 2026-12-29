@@ -81,6 +81,13 @@ def list_repairs(message_id: int) -> dict[str, Any]:
     return {"id": message_id, "type": "repairs/list_issues"}
 
 
+def get_translations(message_id: int, category: str, integrations: list[str]) -> dict[str, Any]:
+    return {
+        "id": message_id, "type": "frontend/get_translations",
+        "language": "en", "category": category, "integration": integrations,
+    }
+
+
 def process_conversation(
     message_id: int, text: str, conversation_id: str | None = None
 ) -> dict[str, Any]:
