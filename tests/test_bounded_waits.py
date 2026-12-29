@@ -69,7 +69,7 @@ class CancelTests(unittest.TestCase):
         def press_cancel():
             for window in wx.GetTopLevelWindows():
                 button = window.FindWindowById(wx.ID_CANCEL)
-                if button is not None and window.GetTitle() == "Home Assistant":
+                if button is not None and window.GetTitle() == "Please wait":
                     wx.PostEvent(button, wx.CommandEvent(wx.EVT_BUTTON.typeId, wx.ID_CANCEL))
                     return
 

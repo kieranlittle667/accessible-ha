@@ -566,7 +566,7 @@ class LiveAdministrationDialog(wx.Dialog):
 
     def on_refresh(self, _event: wx.CommandEvent) -> None:
         try:
-            run_network_task(self, self.controller.refresh)
+            run_network_task(self, self.controller.refresh, "Refreshing administration...")
             self.refresh_items()
             show_status(self.status, "Administration refreshed.")
         except HomeAssistantRequestError as error:

@@ -18,7 +18,7 @@ class NetworkTaskCancelled(HomeAssistantRequestError):
 
 def run_network_task(
     parent: wx.Window, operation: Callable[[], T], message: str = "Waiting for Home Assistant...",
-    title: str = "Home Assistant", *, cancelled: threading.Event | None = None,
+    title: str = "Please wait", *, cancelled: threading.Event | None = None,
     cancel_message: str = (
         "Stopped waiting for Home Assistant. It may still have completed the request, so check before repeating it."
     ),
