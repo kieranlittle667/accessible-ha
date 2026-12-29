@@ -60,6 +60,11 @@ AUTO_REFRESH_INTERVAL_MS = 10_000
 # While pushed updates are flowing, polling is only a safety net for the selected view.
 LIVE_SAFETY_REFRESH_INTERVAL_MS = 60_000
 LIVE_UPDATE_DEBOUNCE_MS = 300
+# Moving through Views loads a view after a short pause, a few rows at a time, so key
+# presses are never held up by a long list.
+VIEW_LOAD_DELAY_MS = 150
+VIEW_LOAD_STEP_MS = 10
+VIEW_LOAD_ROWS = 100
 # How often a scheduled check looks again for a moment to offer an update.
 UPDATE_OFFER_RETRY_MS = 5_000
 UPDATE_CHECK_FREQUENCY_KEY = "update_check_frequency"
@@ -71,7 +76,10 @@ UPDATE_CHECK_INTERVALS = {
     "Daily": timedelta(days=1),
     "Weekly": timedelta(days=7),
 }
+# Letters typed within this long of each other spell out a name.
 TYPEAHEAD_RESET_SECONDS = 1.0
+# Shorter in Views, where people also press one letter after another to move about.
+VIEW_TYPEAHEAD_RESET_SECONDS = 0.3
 
 
 class MainFrame(wx.Frame):
@@ -94,6 +102,12 @@ class MainFrame(wx.Frame):
         self.macos_context_menu = None
         self.items: list[Entity | ActivityEntry] = []
         self._shown_list: tuple[str, str] | None = None  # view and search behind self.items
+        self._listed_keys: list = []  # what each row of the item list stands for
+        self._loading_view: str | None = None  # view being loaded a few rows at a time
+        self._loading_labels: list[str] | None = None  # None until the view has been read
+        self._loading_selection = wx.NOT_FOUND
+        self._loading_key = None  # item to select again if the view contains it
+        self._refresh_after_loading = False
         # This internal namespace is deliberately retained for settings compatibility.
         self.config = config or self._open_config()
         self.global_hotkey_text = self.config.Read(GLOBAL_HOTKEY_KEY, "")
@@ -127,6 +141,7 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_ICONIZE, self.on_iconize)
         self.auto_refresh_timer = wx.Timer(self)
         self.update_check_timer = wx.Timer(self)
+        self.view_load_timer = wx.Timer(self)
         self.update_check_in_progress = False
         self.pending_update_offer: wx.CallLater | None = None
         self.auto_refresh_in_progress = False
@@ -135,6 +150,7 @@ class MainFrame(wx.Frame):
         self.closing = False
         self.Bind(wx.EVT_TIMER, self.on_auto_refresh_timer, self.auto_refresh_timer)
         self.Bind(wx.EVT_TIMER, self.on_update_check_timer, self.update_check_timer)
+        self.Bind(wx.EVT_TIMER, self.on_view_load_timer, self.view_load_timer)
         self.Bind(wx.EVT_HOTKEY, self.on_global_hotkey, id=self.global_hotkey_id)
         self.refresh_views()
         self._update_auto_refresh()
@@ -298,6 +314,7 @@ class MainFrame(wx.Frame):
         self.item_list.Bind(wx.EVT_LISTBOX_DCLICK, self.on_primary_action)
         self.item_list.Bind(wx.EVT_CHAR_HOOK, self.on_item_key)
         self.item_list.Bind(wx.EVT_LISTBOX, self.on_selection)
+        self.item_list.Bind(wx.EVT_SET_FOCUS, self.on_item_list_focus)
         self.item_list.Bind(wx.EVT_CONTEXT_MENU, self.on_item_context_menu)
 
     def _install_macos_context_menu(self) -> None:
@@ -352,8 +369,11 @@ class MainFrame(wx.Frame):
         saved = self.config.Read(VIEW_ORDER_KEY, "")
         saved_order = saved.split("|") if saved else []
         ordered = [label for label in saved_order if label in available]
-        ordered.extend(label for label in available if label not in ordered)
-        return ordered or available
+        # Views that were not there when the order was saved follow their alphabetical neighbour.
+        for index, label in enumerate(available):
+            if label not in ordered:
+                ordered.insert(ordered.index(available[index - 1]) + 1 if index else 0, label)
+        return ordered
 
     def _load_hidden_domains(self) -> set[str]:
         saved = self.config.Read(HIDDEN_DOMAINS_KEY, "")
@@ -502,8 +522,81 @@ class MainFrame(wx.Frame):
         self._refresh_macos_context_menu()
 
     def refresh_views(self) -> None:
-        selected = self.selected_item()
-        selected_key = self._item_selection_key(selected)
+        """Show the current view now, in full."""
+        if self._loading_view is None:
+            selected_key = self._item_selection_key(self.selected_item())
+        else:
+            selected_key = self._loading_key
+            self.view_load_timer.Stop()
+            self._loading_view = None
+        labels, selection = self._read_view(selected_key)
+        self._sync_item_list(labels, selection)
+        self.update_action_menu()
+
+    def _refresh_views_in_background(self) -> None:
+        """Show changes that arrived by themselves, without holding up a view that is loading."""
+        if self._loading_view is None:
+            self.refresh_views()
+        elif self._loading_view == self.current_view():
+            self._refresh_after_loading = True
+        else:
+            self._load_view_soon()
+
+    def _load_view_soon(self) -> None:
+        """Load the selected view once the user stops on it."""
+        if self._loading_view is None:
+            self._loading_key = self._item_selection_key(self.selected_item())
+        self._loading_view = self.current_view()
+        self._loading_labels = None
+        self._refresh_after_loading = False
+        # Items from the previous view must not be acted on under the new one.
+        self.items = []
+        self._listed_keys = []
+        self.item_list.Clear()
+        self.update_action_menu()
+        self.view_load_timer.StartOnce(VIEW_LOAD_DELAY_MS)
+
+    def on_view_load_timer(self, _event: wx.TimerEvent) -> None:
+        if not self.closing and self._loading_view is not None:
+            self._load_rows(VIEW_LOAD_ROWS)
+
+    def on_item_list_focus(self, event: wx.FocusEvent) -> None:
+        self._finish_loading_view()
+        event.Skip()
+
+    def _finish_loading_view(self) -> None:
+        if not self.closing and self._loading_view is not None:
+            self._load_rows(None)
+
+    def _load_rows(self, limit: int | None) -> None:
+        self.view_load_timer.Stop()
+        if self._loading_labels is None:
+            self._loading_labels, self._loading_selection = self._read_view(self._loading_key)
+        labels, selection = self._loading_labels, self._loading_selection
+        start = self.item_list.GetCount()
+        end = len(labels) if limit is None else min(start + limit, len(labels))
+        if start < end:
+            self.item_list.Freeze()
+            try:
+                self.item_list.Append(labels[start:end])
+                if start <= selection < end:
+                    self.item_list.SetSelection(selection)
+            finally:
+                self.item_list.Thaw()
+            if start <= selection < end:
+                self.update_action_menu()
+        if end < len(labels):
+            self.view_load_timer.StartOnce(VIEW_LOAD_STEP_MS)
+            return
+        self._loading_view = None
+        self._listed_keys = [self._item_selection_key(item) for item in self.items]
+        if self._refresh_after_loading:
+            self.refresh_views()
+        self._update_auto_refresh()
+        self._request_auto_refresh(queue_if_busy=True)
+
+    def _read_view(self, selected_key) -> tuple[list[str], int]:
+        """Read the current view into self.items, giving its labels and the row to select."""
         entities = self.entity_collection
         view = self.current_view()
         shown_list = (view, self.search_query)
@@ -546,8 +639,7 @@ class MainFrame(wx.Frame):
                 ),
                 previous_selection if 0 <= previous_selection < len(self.items) else 0,
             )
-        self._sync_item_list(labels, selection)
-        self.update_action_menu()
+        return labels, selection
 
     def _visible(self, entities: list[Entity], keep_categorised: bool = False) -> list[Entity]:
         """Leave out hidden, diagnostic and config entities unless asked for."""
@@ -574,20 +666,52 @@ class MainFrame(wx.Frame):
     def _sync_item_list(self, labels: list[str], selection: int) -> None:
         current_labels = list(self.item_list.GetStrings())
         current_selection = self.item_list.GetSelection()
+        current_keys = self._listed_keys
+        keys = [self._item_selection_key(item) for item in self.items]
+        self._listed_keys = keys
         if current_labels == labels and current_selection == selection:
             return
         self.item_list.Freeze()
         try:
-            if len(current_labels) == len(labels):
-                for index, label in enumerate(labels):
-                    if current_labels[index] != label:
-                        self.item_list.SetString(index, label)
-            else:
+            if not self._update_changed_rows(current_keys, current_labels, keys, labels):
                 self.item_list.Set(labels)
-            if selection != wx.NOT_FOUND and self.item_list.GetSelection() != selection:
+            if selection == wx.NOT_FOUND:
+                return
+            if self.item_list.GetSelection() != selection:
                 self.item_list.SetSelection(selection)
+            elif selection != current_selection:
+                self.item_list.EnsureVisible(selection)
         finally:
             self.item_list.Thaw()
+
+    def _update_changed_rows(
+        self, old_keys: list, old_labels: list[str], keys: list, labels: list[str]
+    ) -> bool:
+        """Change only the rows that differ; False if replacing the whole list is better.
+
+        Every row written is slow and sends accessibility events, so new Logbook
+        entries at the top must not rewrite all the rows they push down.
+        """
+        old = dict(zip(old_keys, old_labels))
+        new = set(keys)
+        if len(old) != len(old_labels) or len(old_keys) != len(old_labels) or len(new) != len(keys):
+            return False
+        if [key for key in old_keys if key in new] != [key for key in keys if key in old]:
+            return False
+        removed = [index for index, key in enumerate(old_keys) if key not in new]
+        added = [index for index, key in enumerate(keys) if key not in old]
+        renamed = [
+            index for index, key in enumerate(keys) if key in old and old[key] != labels[index]
+        ]
+        if len(removed) + len(added) + len(renamed) > len(labels) // 2:
+            return False
+        for index in reversed(removed):
+            self.item_list.Delete(index)
+        for index in added:
+            self.item_list.InsertItems([labels[index]], index)
+        for index in renamed:
+            self.item_list.SetString(index, labels[index])
+        return True
 
     def go_to_view(self, index: int) -> None:
         self.views.SetSelection(index)
@@ -618,12 +742,12 @@ class MainFrame(wx.Frame):
         )
 
     def on_view_changed(self, _event: wx.CommandEvent) -> None:
-        self.refresh_views()
-        self._update_auto_refresh()
-        self._request_auto_refresh(queue_if_busy=True)
+        self._load_view_soon()
 
     def on_open_view(self, _event: wx.CommandEvent) -> None:
-        self.refresh_views()
+        if self._loading_view is None:
+            self.refresh_views()
+        self._finish_loading_view()
         self.item_list.SetFocus()
 
     def on_view_key(self, event: wx.KeyEvent) -> None:
@@ -710,9 +834,7 @@ class MainFrame(wx.Frame):
             return True
         target.SetSelection(max(0, min(index, target.GetCount() - 1)))
         if target is self.views:
-            self.refresh_views()
-            self._update_auto_refresh()
-            self._request_auto_refresh(queue_if_busy=True)
+            self._load_view_soon()
         else:
             self.on_selection(None)
         return True
@@ -754,63 +876,45 @@ class MainFrame(wx.Frame):
         self, target: wx.ListBox, character: str, now: float | None = None
     ) -> bool:
         current_time = time.monotonic() if now is None else now
+        pause = VIEW_TYPEAHEAD_RESET_SECONDS if target is self.views else TYPEAHEAD_RESET_SECONDS
         if (
             self.typeahead_target is not target
-            or
-            self.typeahead_last_at is None
-            or current_time - self.typeahead_last_at > TYPEAHEAD_RESET_SECONDS
+            or self.typeahead_last_at is None
+            or current_time - self.typeahead_last_at > pause
         ):
             self.typeahead_text = ""
         self.typeahead_target = target
         self.typeahead_last_at = current_time
-        repeated_single_key = (
-            len(self.typeahead_text) == 1
-            and self.typeahead_text == character.casefold()
-        )
-        if repeated_single_key:
-            query = character.casefold()
-            matching = [
-                position
-                for position, label in enumerate(target.GetStrings())
-                if label.casefold().startswith(query)
-            ]
-            current = target.GetSelection()
-            index = next(
-                (position for position in matching if position > current),
-                matching[0] if matching else wx.NOT_FOUND,
-            )
-        else:
-            query = f"{self.typeahead_text}{character}".casefold()
-            index = next(
-                (
-                    position
-                    for position, label in enumerate(target.GetStrings())
-                    if label.casefold().startswith(query)
-                ),
-                wx.NOT_FOUND,
-            )
+        letter = character.casefold()
+        query = f"{self.typeahead_text}{letter}"
+        names = [label.casefold() for label in target.GetStrings()]
+        current = target.GetSelection()
+        index = wx.NOT_FOUND
+        if self.typeahead_text and self.typeahead_text != letter:
+            # More of the same name can keep to the current row.
+            index = self._next_name(names, query, max(current, 0))
         if index == wx.NOT_FOUND:
-            query = character.casefold()
-            index = next(
-                (
-                    position
-                    for position, label in enumerate(target.GetStrings())
-                    if label.casefold().startswith(query)
-                ),
-                wx.NOT_FOUND,
-            )
+            # A letter by itself, or one that doesn't continue the name, moves on to the next match.
+            query = letter
+            index = self._next_name(names, query, current + 1)
         if index == wx.NOT_FOUND:
             self.typeahead_text = ""
             return True
         self.typeahead_text = query
         target.SetSelection(index)
         if target is self.views:
-            self.refresh_views()
-            self._update_auto_refresh()
-            self._request_auto_refresh(queue_if_busy=True)
+            self._load_view_soon()
         else:
             self.on_selection(None)
         return True
+
+    @staticmethod
+    def _next_name(names: list[str], prefix: str, start: int) -> int:
+        """The first name from start onwards, wrapping round, that begins with prefix."""
+        for position in (*range(start, len(names)), *range(min(start, len(names)))):
+            if names[position].startswith(prefix):
+                return position
+        return wx.NOT_FOUND
 
     def on_primary_action(self, _event: wx.CommandEvent | None) -> None:
         item = self.selected_item()
@@ -1151,7 +1255,7 @@ class MainFrame(wx.Frame):
             if set(self._available_views()) != set(self.view_order):
                 self.rebuild_view_list(self.current_view())
         if self.current_view() != "Logbook":
-            self.refresh_views()
+            self._refresh_views_in_background()
 
     def on_iconize(self, event: wx.IconizeEvent) -> None:
         if event.IsIconized():
@@ -1244,13 +1348,13 @@ class MainFrame(wx.Frame):
             self.announce_after_focus(message)
         if not error_message and self.current_view() == refreshed_view:
             if refreshed_view == "Logbook":
-                self.refresh_views()
+                self._refresh_views_in_background()
             else:
                 self.entity_collection = controller.cached_entities()
                 self._apply_favourites()
                 if set(self._available_views()) != set(self.view_order):
                     self.rebuild_view_list(refreshed_view)
-                self.refresh_views()
+                self._refresh_views_in_background()
             if manual:
                 self.status_bar.SetStatusText(f"{refreshed_view} refreshed.")
         if pending_view == self.current_view():
@@ -1732,6 +1836,7 @@ class MainFrame(wx.Frame):
         self.closing = True
         self.auto_refresh_timer.Stop()
         self.update_check_timer.Stop()
+        self.view_load_timer.Stop()
         if self.pending_update_offer is not None:
             self.pending_update_offer.Stop()
             self.pending_update_offer = None

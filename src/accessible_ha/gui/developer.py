@@ -299,7 +299,7 @@ class StatesDialog(wx.Dialog):
 
     def refresh_entities(self) -> None:
         try:
-            self.all_entities = sorted(run_network_task(self, self.client.states),
+            self.all_entities = sorted(run_network_task(self, self.client.states, "Loading entities..."),
                                        key=lambda entity: entity.name.casefold())
         except HomeAssistantRequestError as error:
             show_status(self.status, str(error))
