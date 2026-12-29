@@ -1,3 +1,4 @@
+import random
 import unittest
 from unittest.mock import Mock, patch
 
@@ -66,6 +67,16 @@ class MainFrameTests(unittest.TestCase):
         self.addCleanup(self._destroy_frame, restored)
         self.assertEqual(restored.views.GetString(1), "Logbook")
         restored.Destroy()
+
+    def test_new_views_join_a_saved_order_alphabetically(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
+        self.config.Write("view_order_v2", "Switches|Logbook|Areas|Scenes|Sensors")
+        self.assertEqual(
+            frame._load_view_order(["Logbook", "Areas", "Buttons", "Scenes", "Scripts", "Sensors", "Sun", "Switches"]),
+            ["Switches", "Logbook", "Areas", "Buttons", "Scenes", "Scripts", "Sensors", "Sun"],
+        )
+        frame.Destroy()
 
     def test_shift_f1_checks_for_updates(self) -> None:
         with patch.object(MainFrame, "on_check_for_updates") as check:
@@ -305,6 +316,94 @@ class MainFrameTests(unittest.TestCase):
         self.assertEqual(frame.item_list.GetStringSelection(), "Music")
         frame._select_by_typeahead(frame.item_list, "m", now=1.3)
         self.assertEqual(frame.item_list.GetStringSelection(), "Map")
+        frame.Destroy()
+
+    def test_a_letter_moves_on_from_the_current_view_after_a_pause(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
+        frame.views.Set(["Logbook", "Scenes", "Scripts", "Sensors", "Switches"])
+        frame.views.SetSelection(0)
+        visited = []
+        with patch.object(frame, "refresh_views"):
+            for press in range(5):
+                frame._select_by_typeahead(frame.views, "s", now=1.0 + press * 5)
+                visited.append(frame.views.GetStringSelection())
+        self.assertEqual(visited, ["Scenes", "Scripts", "Sensors", "Switches", "Scenes"])
+        frame.Destroy()
+
+    def test_slow_view_loading_does_not_split_a_typed_name(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
+        frame.views.Set(["Calendars", "Scenes", "Scripts"])
+        clock = [1.0]
+
+        def slow_refresh() -> None:
+            clock[0] += 3
+
+        with (
+            patch.object(frame, "refresh_views", side_effect=slow_refresh),
+            patch("accessible_ha.gui.main_frame.time.monotonic", side_effect=lambda: clock[0]),
+        ):
+            for character in "scr":
+                frame._select_by_typeahead(frame.views, character)
+        self.assertEqual(frame.views.GetStringSelection(), "Scripts")
+        frame.Destroy()
+
+    def _logbook_frame(self, entries):
+        client = DummyClient(logbook_entries=entries)
+        controller = LiveEntityController(client)
+        controller.refresh()
+        controller.activity()
+        frame = MainFrame(controller, self.config)
+        self.addCleanup(self._destroy_frame, frame)
+        frame.go_to_view(frame.view_order.index("Logbook"))
+        return frame, client, controller
+
+    def test_new_logbook_entries_leave_existing_rows_alone(self) -> None:
+        entries = [
+            ActivityEntry(f"2026-05-{day:02}T10:00:00+00:00", f"Entry {day}", "changed")
+            for day in range(28, 0, -1)
+        ]
+        # The full list keeps its length, as new entries push out the oldest.
+        frame, client, controller = self._logbook_frame(entries[2:])
+        frame.item_list.SetSelection(3)
+        selected = frame.selected_item()
+        client._logbook_entries = entries
+        with patch("accessible_ha.homeassistant.live_controller.MAX_CACHED_ACTIVITY_ENTRIES", 26):
+            controller.refresh_activity()
+        with (
+            patch.object(frame.item_list, "Set") as set_items,
+            patch.object(frame.item_list, "SetString") as set_string,
+        ):
+            frame._complete_auto_refresh(controller, None)
+        set_items.assert_not_called()
+        set_string.assert_not_called()
+        self.assertEqual(
+            list(frame.item_list.GetStrings()), [item.spoken_label() for item in entries[:26]]
+        )
+        self.assertEqual(frame.item_list.GetSelection(), 5)
+        self.assertEqual(frame.selected_item(), selected)
+        frame.Destroy()
+
+    def test_item_list_matches_after_any_mix_of_changes(self) -> None:
+        frame, _client, _controller = self._logbook_frame([])
+        randomiser = random.Random(1)
+
+        def entry(number):
+            return ActivityEntry("", f"Entry {number}", "changed")
+
+        for _round in range(20):
+            numbers = sorted(randomiser.sample(range(40), randomiser.randint(0, 40)))
+            for changes in range(3):
+                frame.items = [entry(number) for number in numbers]
+                labels = [f"{number} {randomiser.choice('aaaaaab')}" for number in numbers]
+                selection = randomiser.randrange(len(numbers)) if numbers else wx.NOT_FOUND
+                frame._sync_item_list(labels, selection)
+                self.assertEqual(list(frame.item_list.GetStrings()), labels)
+                self.assertEqual(frame.item_list.GetSelection(), selection)
+                numbers = sorted(
+                    set(numbers) ^ set(randomiser.sample(range(40), randomiser.randint(0, 4)))
+                )
         frame.Destroy()
 
     def test_home_moves_to_top_of_views_and_items(self) -> None:

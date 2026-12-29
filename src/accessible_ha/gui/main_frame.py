@@ -94,6 +94,7 @@ class MainFrame(wx.Frame):
         self.macos_context_menu = None
         self.items: list[Entity | ActivityEntry] = []
         self._shown_list: tuple[str, str] | None = None  # view and search behind self.items
+        self._listed_keys: list = []  # what each row of the item list stands for
         # This internal namespace is deliberately retained for settings compatibility.
         self.config = config or self._open_config()
         self.global_hotkey_text = self.config.Read(GLOBAL_HOTKEY_KEY, "")
@@ -352,8 +353,11 @@ class MainFrame(wx.Frame):
         saved = self.config.Read(VIEW_ORDER_KEY, "")
         saved_order = saved.split("|") if saved else []
         ordered = [label for label in saved_order if label in available]
-        ordered.extend(label for label in available if label not in ordered)
-        return ordered or available
+        # Views that were not there when the order was saved follow their alphabetical neighbour.
+        for index, label in enumerate(available):
+            if label not in ordered:
+                ordered.insert(ordered.index(available[index - 1]) + 1 if index else 0, label)
+        return ordered
 
     def _load_hidden_domains(self) -> set[str]:
         saved = self.config.Read(HIDDEN_DOMAINS_KEY, "")
@@ -574,20 +578,52 @@ class MainFrame(wx.Frame):
     def _sync_item_list(self, labels: list[str], selection: int) -> None:
         current_labels = list(self.item_list.GetStrings())
         current_selection = self.item_list.GetSelection()
+        current_keys = self._listed_keys
+        keys = [self._item_selection_key(item) for item in self.items]
+        self._listed_keys = keys
         if current_labels == labels and current_selection == selection:
             return
         self.item_list.Freeze()
         try:
-            if len(current_labels) == len(labels):
-                for index, label in enumerate(labels):
-                    if current_labels[index] != label:
-                        self.item_list.SetString(index, label)
-            else:
+            if not self._update_changed_rows(current_keys, current_labels, keys, labels):
                 self.item_list.Set(labels)
-            if selection != wx.NOT_FOUND and self.item_list.GetSelection() != selection:
+            if selection == wx.NOT_FOUND:
+                return
+            if self.item_list.GetSelection() != selection:
                 self.item_list.SetSelection(selection)
+            elif selection != current_selection:
+                self.item_list.EnsureVisible(selection)
         finally:
             self.item_list.Thaw()
+
+    def _update_changed_rows(
+        self, old_keys: list, old_labels: list[str], keys: list, labels: list[str]
+    ) -> bool:
+        """Change only the rows that differ; False if replacing the whole list is better.
+
+        Every row written is slow and sends accessibility events, so new Logbook
+        entries at the top must not rewrite all the rows they push down.
+        """
+        old = dict(zip(old_keys, old_labels))
+        new = set(keys)
+        if len(old) != len(old_labels) or len(old_keys) != len(old_labels) or len(new) != len(keys):
+            return False
+        if [key for key in old_keys if key in new] != [key for key in keys if key in old]:
+            return False
+        removed = [index for index, key in enumerate(old_keys) if key not in new]
+        added = [index for index, key in enumerate(keys) if key not in old]
+        renamed = [
+            index for index, key in enumerate(keys) if key in old and old[key] != labels[index]
+        ]
+        if len(removed) + len(added) + len(renamed) > len(labels) // 2:
+            return False
+        for index in reversed(removed):
+            self.item_list.Delete(index)
+        for index in added:
+            self.item_list.InsertItems([labels[index]], index)
+        for index in renamed:
+            self.item_list.SetString(index, labels[index])
+        return True
 
     def go_to_view(self, index: int) -> None:
         self.views.SetSelection(index)
@@ -763,41 +799,23 @@ class MainFrame(wx.Frame):
             self.typeahead_text = ""
         self.typeahead_target = target
         self.typeahead_last_at = current_time
-        repeated_single_key = (
-            len(self.typeahead_text) == 1
-            and self.typeahead_text == character.casefold()
-        )
-        if repeated_single_key:
-            query = character.casefold()
-            matching = [
-                position
-                for position, label in enumerate(target.GetStrings())
-                if label.casefold().startswith(query)
-            ]
+        letter = character.casefold()
+        query = f"{self.typeahead_text}{letter}"
+        names = [label.casefold() for label in target.GetStrings()]
+        index = wx.NOT_FOUND
+        if self.typeahead_text and self.typeahead_text != letter:
+            index = next(
+                (position for position, name in enumerate(names) if name.startswith(query)),
+                wx.NOT_FOUND,
+            )
+        if index == wx.NOT_FOUND:
+            # One letter moves to the next match, however long ago the last key was.
+            query = letter
+            matching = [position for position, name in enumerate(names) if name.startswith(query)]
             current = target.GetSelection()
             index = next(
                 (position for position in matching if position > current),
                 matching[0] if matching else wx.NOT_FOUND,
-            )
-        else:
-            query = f"{self.typeahead_text}{character}".casefold()
-            index = next(
-                (
-                    position
-                    for position, label in enumerate(target.GetStrings())
-                    if label.casefold().startswith(query)
-                ),
-                wx.NOT_FOUND,
-            )
-        if index == wx.NOT_FOUND:
-            query = character.casefold()
-            index = next(
-                (
-                    position
-                    for position, label in enumerate(target.GetStrings())
-                    if label.casefold().startswith(query)
-                ),
-                wx.NOT_FOUND,
             )
         if index == wx.NOT_FOUND:
             self.typeahead_text = ""
@@ -810,6 +828,9 @@ class MainFrame(wx.Frame):
             self._request_auto_refresh(queue_if_busy=True)
         else:
             self.on_selection(None)
+        if now is None:
+            # Time spent loading a long view must not count as a pause in typing.
+            self.typeahead_last_at = time.monotonic()
         return True
 
     def on_primary_action(self, _event: wx.CommandEvent | None) -> None:
