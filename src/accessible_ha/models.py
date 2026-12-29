@@ -8,8 +8,12 @@ import json
 from typing import Any, Iterable
 
 
+CLIMATE_FEATURE_TARGET_TEMPERATURE = 1
+CLIMATE_FEATURE_TARGET_RANGE = 2
 CLIMATE_FEATURE_TURN_OFF = 128
 CLIMATE_FEATURE_TURN_ON = 256
+FAN_FEATURE_SET_SPEED = 1
+WATER_HEATER_FEATURE_TARGET_TEMPERATURE = 1
 MEDIA_FEATURE_PAUSE = 1
 MEDIA_FEATURE_VOLUME_SET = 4
 MEDIA_FEATURE_VOLUME_MUTE = 8
@@ -36,6 +40,7 @@ class AdjustableControl:
     step: float = 1
     unit: str = ""
     choices: tuple[str, ...] = ()
+    reported: bool = True  # False if there's no current value, so value is only somewhere to start
 
 
 @dataclass(slots=True)
@@ -97,11 +102,12 @@ class Entity:
             controls.extend(self._climate_controls())
         if self.domain == "media_player":
             volume = self.attributes.get("volume_level")
-            if isinstance(volume, (int, float)) and self.supports_media_feature(MEDIA_FEATURE_VOLUME_SET):
+            reported = isinstance(volume, (int, float))
+            if self._can_set(MEDIA_FEATURE_VOLUME_SET, reported):
                 controls.append(
                     AdjustableControl(
-                        "Set volume", "Volume percentage", "number", round(volume * 100), 0, 100,
-                        unit="percent"
+                        "Set volume", "Volume percentage", "number", round(volume * 100) if reported else 0, 0, 100,
+                        unit="percent", reported=reported,
                     )
                 )
             sources = self.attributes.get("source_list")
@@ -133,39 +139,40 @@ class Entity:
                     "Set repeat", "Repeat", "choice", str(self.attributes.get("repeat") or "off"),
                     choices=("off", "all", "one"),
                 ))
-        if self.domain == "fan" and isinstance(self.attributes.get("percentage"), (int, float)):
-            controls.append(
-                AdjustableControl(
-                    "Set speed", "Speed percentage", "number", float(self.attributes["percentage"]),
-                    0, 100, unit="percent"
-                )
-            )
-        if (self.domain == "cover" and self.supports_feature(4)
-                and isinstance(self.attributes.get("current_position"), (int, float))):
-            controls.append(
-                AdjustableControl(
-                    "Set position", "Open percentage", "number",
-                    float(self.attributes["current_position"]), 0, 100, unit="percent"
-                )
-            )
-        if self.domain in {"input_number", "number"}:
-            try:
-                value = float(self.state)
-            except ValueError:
-                value = None
-            if value is not None:
+        if self.domain == "fan":
+            speed = self.attributes.get("percentage")
+            reported = isinstance(speed, (int, float))
+            if reported or self._has_feature(FAN_FEATURE_SET_SPEED):
+                if not reported:
+                    # The lowest speed, as 0 would turn the fan off.
+                    speed = max(1, int(self._number("percentage_step", 1)))
                 controls.append(
                     AdjustableControl(
-                        "Set value",
-                        "Value",
-                        "number",
-                        value,
-                        float(self.attributes.get("min", 0)),
-                        float(self.attributes.get("max", 100)),
-                        float(self.attributes.get("step", 1)),
-                        str(self.attributes.get("unit_of_measurement") or ""),
+                        "Set speed", "Speed percentage", "number", float(speed), 0, 100,
+                        unit="percent", reported=reported,
                     )
                 )
+        if self.domain == "cover":
+            controls.extend(self._position_control("Set position"))
+        if self.domain in {"input_number", "number"}:
+            minimum = float(self.attributes.get("min", 0))
+            try:
+                value, reported = float(self.state), True
+            except ValueError:
+                value, reported = minimum, False
+            controls.append(
+                AdjustableControl(
+                    "Set value",
+                    "Value",
+                    "number",
+                    value,
+                    minimum,
+                    float(self.attributes.get("max", 100)),
+                    float(self.attributes.get("step", 1)),
+                    str(self.attributes.get("unit_of_measurement") or ""),
+                    reported=reported,
+                )
+            )
         if self.domain in {"select", "input_select"}:
             options = self.attributes.get("options")
             if isinstance(options, (list, tuple)) and options:
@@ -185,18 +192,24 @@ class Entity:
         maximum = float(attributes.get("max_temp", 35))
         step = float(attributes.get("target_temp_step", 0.5))
         controls: list[AdjustableControl] = []
-        if isinstance(attributes.get("temperature"), (int, float)):
-            controls.append(AdjustableControl(
-                "Set temperature", "Target temperature", "number",
-                float(attributes["temperature"]), minimum, maximum, step, unit,
-            ))
-        for action, label, key in (
-            ("Set low temperature", "Lowest temperature to hold", "target_temp_low"),
-            ("Set high temperature", "Highest temperature to hold", "target_temp_high"),
+        # A thermostat with both kinds of target only reports the kind its mode uses.
+        # If it reports neither, which is usual when it's off, offer every kind it supports.
+        none_reported = not any(
+            isinstance(attributes.get(key), (int, float))
+            for key in ("temperature", "target_temp_low", "target_temp_high"))
+        for action, label, key, feature, start in (
+            ("Set temperature", "Target temperature", "temperature", CLIMATE_FEATURE_TARGET_TEMPERATURE,
+             self._start_from("current_temperature", minimum, maximum)),
+            ("Set low temperature", "Lowest temperature to hold", "target_temp_low",
+             CLIMATE_FEATURE_TARGET_RANGE, minimum),
+            ("Set high temperature", "Highest temperature to hold", "target_temp_high",
+             CLIMATE_FEATURE_TARGET_RANGE, maximum),
         ):
-            if isinstance(attributes.get(key), (int, float)):
+            reported = isinstance(attributes.get(key), (int, float))
+            if reported or none_reported and self._has_feature(feature):
                 controls.append(AdjustableControl(
-                    action, label, "number", float(attributes[key]), minimum, maximum, step, unit,
+                    action, label, "number", float(attributes[key]) if reported else start,
+                    minimum, maximum, step, unit, reported=reported,
                 ))
         for action, label, options_key, current_key in (
             ("Set HVAC mode", "Heating and cooling mode", "hvac_modes", None),
@@ -216,6 +229,28 @@ class Entity:
         """Strict feature test: a missing bitmask means the feature is absent."""
         features = self.attributes.get("supported_features")
         return isinstance(features, int) and bool(features & flag)
+
+    def _can_set(self, flag: int, reported: bool) -> bool:
+        """Whether a value can be set. Without a current one, Home Assistant has to say so."""
+        return self.supports_feature(flag) if reported else self._has_feature(flag)
+
+    def _number(self, key: str, default: float) -> float:
+        value = self.attributes.get(key)
+        return float(value) if isinstance(value, (int, float)) else default
+
+    def _start_from(self, key: str, minimum: float, maximum: float) -> float:
+        """Where to start a target that isn't reported: what's measured now, or the minimum."""
+        return max(minimum, min(maximum, self._number(key, minimum)))
+
+    def _position_control(self, action: str) -> list[AdjustableControl]:
+        position = self.attributes.get("current_position")
+        reported = isinstance(position, (int, float))
+        if not self._can_set(4, reported):
+            return []
+        if not reported:
+            position = {"open": 100, "closed": 0}.get(self.state, 50)
+        return [AdjustableControl(
+            action, "Open percentage", "number", float(position), 0, 100, unit="percent", reported=reported)]
 
     def _additional_controls(self) -> list[AdjustableControl]:
         a = self.attributes
@@ -243,28 +278,29 @@ class Entity:
             choice("Set effect", "Effect", "effect_list", a.get("effect"))
         elif self.domain == "fan":
             choice("Set fan preset", "Preset", "preset_modes", a.get("preset_mode"))
-        elif self.domain == "valve" and self._has_feature(4) and isinstance(
-                a.get("current_position"), (int, float)):
-            controls.append(AdjustableControl(
-                "Set valve position", "Open percentage", "number",
-                float(a["current_position"]), 0, 100, unit="percent"))
+        elif self.domain == "valve" and self._has_feature(4):
+            controls.extend(self._position_control("Set valve position"))
         elif self.domain == "vacuum":
             choice("Set cleaning power", "Cleaning power", "fan_speed_list", a.get("fan_speed"))
         elif self.domain == "humidifier":
+            # Every humidifier has a target, so there's no feature to check.
             target = a.get("humidity")
-            if isinstance(target, (int, float)):
-                controls.append(AdjustableControl(
-                    "Set humidity", "Target humidity", "number", float(target),
-                    float(a.get("min_humidity", 0)), float(a.get("max_humidity", 100)),
-                    unit="percent"))
+            reported = isinstance(target, (int, float))
+            minimum, maximum = float(a.get("min_humidity", 0)), float(a.get("max_humidity", 100))
+            controls.append(AdjustableControl(
+                "Set humidity", "Target humidity", "number",
+                float(target) if reported else self._start_from("current_humidity", minimum, maximum),
+                minimum, maximum, unit="percent", reported=reported))
             choice("Set humidifier mode", "Mode", "available_modes", a.get("mode"))
         elif self.domain == "water_heater":
             target = a.get("temperature")
-            if isinstance(target, (int, float)):
+            reported = isinstance(target, (int, float))
+            if reported or self._has_feature(WATER_HEATER_FEATURE_TARGET_TEMPERATURE):
+                minimum, maximum = float(a.get("min_temp", 30)), float(a.get("max_temp", 70))
                 controls.append(AdjustableControl(
-                    "Set water temperature", "Target temperature", "number", float(target),
-                    float(a.get("min_temp", 30)), float(a.get("max_temp", 70)), 1,
-                    str(a.get("temperature_unit") or "degrees")))
+                    "Set water temperature", "Target temperature", "number",
+                    float(target) if reported else self._start_from("current_temperature", minimum, maximum),
+                    minimum, maximum, 1, str(a.get("temperature_unit") or "degrees"), reported=reported))
             choice("Set operation mode", "Operation mode", "operation_list", a.get("operation_mode"))
         elif self.domain in {"text", "input_text"}:
             text = "" if self.state == "unknown" else self.state

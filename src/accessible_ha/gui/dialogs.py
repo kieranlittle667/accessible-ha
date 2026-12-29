@@ -67,6 +67,19 @@ class AccessibleDialog(wx.Dialog):
             self.Destroy()
 
 
+def name_spin_field(spin: wx.SpinCtrlDouble, name: str) -> None:
+    """Name a spin control, and on Windows the text field inside it that takes the focus.
+
+    Windows names a field after the label before it, but only looks inside the
+    spin control, so without a label in there screen readers find no name.
+    """
+    spin.SetName(name)
+    if wx.Platform == "__WXMSW__":
+        label = wx.StaticText(spin, label=name)
+        label.Hide()
+        label.Raise()  # puts it before the field
+
+
 class SecondaryControlDialog(AccessibleDialog):
     def __init__(self, parent: wx.Window, entity: Entity, control: AdjustableControl) -> None:
         super().__init__(parent, title=f"{control.action} for {entity.name}", size=(470, 250))
@@ -81,6 +94,8 @@ class SecondaryControlDialog(AccessibleDialog):
         label = control.label
         if control.unit:
             label = f"{label} ({control.unit})"
+        if not control.reported:
+            label = f"{label}, current value not reported"
         sizer.Add(wx.StaticText(self, label=f"&{label}:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
         if control.kind in {"text", "code"}:
             style = wx.TE_PASSWORD if control.kind == "code" else 0
@@ -104,7 +119,10 @@ class SecondaryControlDialog(AccessibleDialog):
                 inc=control.step,
             )
             self.value_control.SetDigits(digits_for_step(control.step))
-        self.value_control.SetName(label)
+        if isinstance(self.value_control, wx.SpinCtrlDouble):
+            name_spin_field(self.value_control, label)
+        else:
+            self.value_control.SetName(label)
         sizer.Add(self.value_control, 0, wx.ALL | wx.EXPAND, 10)
         self.finish_layout(sizer, self.value_control)
 

@@ -130,6 +130,8 @@ Examples of available controls:
 - **Locks and alarm panels:** lock, unlock and supported arming or latch controls; enter a code where required.
 - **Scenes, scripts, buttons and automations:** activate, run, press or enable and disable as applicable.
 
+If Home Assistant has no current value for a control, such as a fan's speed while a preset is on, you can still set it. The dialog says "current value not reported", and the number it starts at isn't the device's current setting.
+
 The actions depend on what the entity advertises. Some custom entities expose only their state. Use **View details** in the actions menu for entity information.
 
 Unlocking, opening a lock latch and opening a garage, gate or door cover require confirmation.
