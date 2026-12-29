@@ -30,7 +30,8 @@ another address or an unencrypted endpoint. Enter the direct HA base address.
 | Full log | `GET /api/error_log` | Size-bounded; shown in Administration |
 | Traces | `trace/list`, `trace/get` | Automation and script run traces |
 | Run / toggle / delete | `automation.trigger`, `script.turn_on`, `*.turn_on/off`, `DELETE /api/config/{kind}/config/{id}` | Lifecycle controls; deletion asks first |
-| Notifications / repairs | `persistent_notification/get`, `persistent_notification.dismiss`, `repairs/list_issues` | Administration sections |
+| Notifications / repairs | `persistent_notification/get`, `persistent_notification.dismiss`, `repairs/list_issues`, `repairs/ignore_issue` | Administration sections |
+| Integrations with problems | `config_entries/get`, `POST /api/config/config_entries/entry/<entry_id>/reload` | Administration section |
 | Templates | `POST /api/template` | Developer Tools template tester |
 | History | `GET /api/history/period/{timestamp}` | Per-entity recent changes |
 | Calendars | `GET /api/calendars/{entity_id}` | Upcoming events (next 14 days) |

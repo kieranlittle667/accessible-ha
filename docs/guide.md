@@ -171,12 +171,14 @@ The connected administration centre provides:
 - **Dashboards:** view and edit supported JSON configuration. YAML dashboards are read-only.
 - **Automations and scripts:** create, edit, run, enable or disable and delete where supported; view automation traces.
 - **Notifications:** review and dismiss persistent notifications.
-- **Repairs:** read each repair's description, severity and integration. Fixing one still has to be done in Home Assistant.
+- **Repairs:** read each repair's description, severity and integration. Choose **Ignore** to move one to the end of the list and leave it out of the startup summary, or **Stop ignoring** to bring it back. Fixing one still has to be done in Home Assistant.
+- **Integrations with problems:** see which integrations aren't working and the reason, if Home Assistant gives one. Choose **Reload** to try one again. If it can't be reloaded, restart Home Assistant. Integrations you've disabled aren't listed.
+- **Low batteries:** see which batteries are at or below the level chosen in Settings, lowest first. Batteries that only report being low come last. Entities hidden in Home Assistant aren't listed.
 - **Maintenance:** see which entities are unavailable, grouped by integration. Entities the integration hasn't supplied since Home Assistant started are listed separately, as it may have failed to load or they may no longer exist.
 - **System information:** inspect server information.
 - **Logs:** review warnings and the Home Assistant log.
 
-Configuration editing uses JSON rather than a visual editor. Integration and add-on management are not implemented. Administrative changes affect the real server; check the selected item before confirming.
+Configuration editing uses JSON rather than a visual editor. You can't add, remove or configure integrations or add-ons here. Administrative changes affect the real server; check the selected item before confirming.
 
 ## Developer tools
 
@@ -197,6 +199,7 @@ Open Navigation > Settings (Ctrl+, on Windows or Command+, on Mac).
 - **Global shortcut:** choose or configure a shortcut to bring accessible-ha to the foreground. Registration depends on the platform and whether another app already uses the shortcut.
 - **Automatically check GitHub for app updates:** choose Startup, Hourly, Every 6 hours, Every 12 hours, Daily, Weekly or Never.
 - **After connecting:** choose whether the startup summary shows repairs, available Home Assistant updates and unavailable entities. Clear all three check boxes to turn it off.
+- **List batteries at or below:** choose the level for Low batteries in the Administration centre, from 5% to 50%. It's 20% unless you change it.
 
 Confirm the dialog to save changes.
 

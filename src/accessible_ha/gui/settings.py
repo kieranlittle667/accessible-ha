@@ -8,6 +8,7 @@ import wx
 
 from accessible_ha.gui.dialogs import show_status
 from accessible_ha.gui.lists import type_to_find
+from accessible_ha.maintenance import DEFAULT_BATTERY_LEVEL
 from accessible_ha.models import domain_view_label
 
 
@@ -20,6 +21,7 @@ STARTUP_SUMMARY_OPTIONS = (
     ("updates", "After connecting, show &available Home Assistant updates"),
     ("unavailable", "After connecting, show u&navailable entities"),
 )
+BATTERY_LEVELS = tuple(range(5, 55, 5))
 CUSTOM_MODIFIERS = ("Ctrl", "Alt", "Shift")
 CUSTOM_KEYS = tuple("ABCDEFGHIJKLMNOPQRSTUVWXYZ") + tuple("0123456789") + tuple(
     f"F{number}" for number in range(1, 13)
@@ -184,6 +186,7 @@ class SettingsDialog(wx.Dialog):
         global_hotkey: str = "",
         update_frequency: str = "Startup",
         startup_summary: Collection[str] = (),
+        battery_level: int = DEFAULT_BATTERY_LEVEL,
     ) -> None:
         super().__init__(parent, title="Settings", size=(620, 780))
         self.domains = domains
@@ -249,6 +252,14 @@ class SettingsDialog(wx.Dialog):
             box.SetValue(option in startup_summary)
             sizer.Add(box, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
             self.summary_boxes[option] = box
+        batteries = wx.BoxSizer(wx.HORIZONTAL)
+        batteries.Add(wx.StaticText(self, label="List &batteries at or below:"), 0, wx.ALIGN_CENTRE_VERTICAL | wx.RIGHT, 8)
+        self.battery_choice = wx.Choice(self, choices=[f"{level}%" for level in BATTERY_LEVELS])
+        self.battery_choice.SetName("List batteries at or below")
+        self.battery_choice.SetSelection(BATTERY_LEVELS.index(
+            battery_level if battery_level in BATTERY_LEVELS else DEFAULT_BATTERY_LEVEL))
+        batteries.Add(self.battery_choice, 0)
+        sizer.Add(batteries, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
         buttons = self.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL)
         sizer.Add(buttons, 0, wx.ALL | wx.ALIGN_RIGHT, 10)
         self.SetSizer(sizer)
@@ -324,3 +335,6 @@ class SettingsDialog(wx.Dialog):
 
     def startup_summary(self) -> set[str]:
         return {option for option, box in self.summary_boxes.items() if box.GetValue()}
+
+    def battery_level(self) -> int:
+        return BATTERY_LEVELS[self.battery_choice.GetSelection()]
