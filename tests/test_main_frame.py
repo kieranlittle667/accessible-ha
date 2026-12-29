@@ -331,18 +331,32 @@ class MainFrameTests(unittest.TestCase):
         self.assertEqual(visited, ["Scenes", "Scripts", "Sensors", "Switches", "Scenes"])
         frame.Destroy()
 
-    def test_a_letter_after_a_short_pause_starts_a_new_name(self) -> None:
+    def test_each_letter_moves_by_itself_in_views(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
         self.addCleanup(self._destroy_frame, frame)
-        frame.views.Set(["All entities", "Areas", "Assist satellites", "Scenes", "Scripts"])
-        for gap, expected in ((0.3, "Assist satellites"), (0.6, "Scenes")):
+        for gap in (0.05, 0.4, 2.0):
+            with self.subTest(gap=gap):
+                frame.views.Set(["Logbook", "All entities", "Areas", "Assist satellites", "Scenes", "Scripts"])
+                frame.views.SetSelection(0)
+                visited = []
+                for press, character in enumerate("assa"):
+                    frame._select_by_typeahead(frame.views, character, now=1.0 + press * gap)
+                    visited.append(frame.views.GetStringSelection())
+                self.assertEqual(visited, ["All entities", "Scenes", "Scripts", "All entities"])
+        frame.Destroy()
+
+    def test_an_item_letter_after_a_short_pause_starts_a_new_name(self) -> None:
+        frame = MainFrame(DemoEntityController(), self.config)
+        self.addCleanup(self._destroy_frame, frame)
+        frame.item_list.Set(["Alarm", "Aspen lamp", "Shed"])
+        for gap, expected in ((0.3, "Aspen lamp"), (0.6, "Shed")):
             with self.subTest(gap=gap):
                 frame.typeahead_text = ""
-                frame.views.SetSelection(4)
-                frame._select_by_typeahead(frame.views, "a", now=1.0)
-                self.assertEqual(frame.views.GetStringSelection(), "All entities")
-                frame._select_by_typeahead(frame.views, "s", now=1.0 + gap)
-                self.assertEqual(frame.views.GetStringSelection(), expected)
+                frame.item_list.SetSelection(2)
+                frame._select_by_typeahead(frame.item_list, "a", now=1.0)
+                self.assertEqual(frame.item_list.GetStringSelection(), "Alarm")
+                frame._select_by_typeahead(frame.item_list, "s", now=1.0 + gap)
+                self.assertEqual(frame.item_list.GetStringSelection(), expected)
         frame.Destroy()
 
     def test_space_does_not_run_an_action_after_a_short_pause_in_typing(self) -> None:
@@ -377,8 +391,7 @@ class MainFrameTests(unittest.TestCase):
                 self._move_to(frame, view)
                 self.assertEqual(frame.item_list.GetCount(), 0)
                 self.assertIsNone(frame.selected_item())
-            for character in "sen":
-                frame._select_by_typeahead(frame.views, character)
+            frame._select_by_typeahead(frame.views, "s")
             read_view.assert_not_called()
             frame._request_auto_refresh.assert_not_called()
         self.assertEqual(frame.current_view(), "Sensors")

@@ -876,10 +876,12 @@ class MainFrame(wx.Frame):
         self, target: wx.ListBox, character: str, now: float | None = None
     ) -> bool:
         current_time = time.monotonic() if now is None else now
+        # Views takes one letter at a time, like any short list. Items can be long, so
+        # letters typed together there spell out a name.
         if (
-            self.typeahead_target is not target
-            or
-            self.typeahead_last_at is None
+            target is self.views
+            or self.typeahead_target is not target
+            or self.typeahead_last_at is None
             or current_time - self.typeahead_last_at > TYPEAHEAD_RESET_SECONDS
         ):
             self.typeahead_text = ""

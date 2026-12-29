@@ -76,7 +76,7 @@ The window has two main lists:
 - **Views:** Logbook, Favourites, Areas, All entities and available entity-type views.
 - **Items:** the contents of the selected view.
 
-Tab and Shift+Tab move between controls. Use the arrow keys to navigate and type part of a name to jump to a matching row. Press the same letter again to move to the next matching name. After a pause of half a second, the next letter starts a new name. Press Enter in Views to move into the selected view.
+Tab and Shift+Tab move between controls. Use the arrow keys to navigate. In Views, each letter moves to the next view starting with it. In Items, type part of a name to jump to a matching row, or press the same letter again for the next one. After a pause of half a second, the next letter starts a new name. Press Enter in Views to move into the selected view.
 
 The Actions menu changes according to the selected item. The status bar shows the selected entity, its state and the available primary and secondary actions.
 
