@@ -211,14 +211,12 @@ class LiveEntityController:
         if action == "Set temperature":
             return "climate", "set_temperature", {"temperature": float(value)}
         if action in {"Set low temperature", "Set high temperature"}:
-            low = entity.attributes.get("target_temp_low")
-            high = entity.attributes.get("target_temp_high")
-            if action == "Set low temperature":
-                low = float(value)
-            else:
-                high = float(value)
-            if not isinstance(low, (int, float)) or not isinstance(high, (int, float)):
+            # Home Assistant wants both. One that isn't reported goes to the end of the range.
+            controls = {name: entity.control_for_action(name) for name in ("Set low temperature", "Set high temperature")}
+            if None in controls.values():
                 raise ValueError(f"{entity.name} does not report a temperature range.")
+            low, high = (
+                float(value) if name == action else float(control.value) for name, control in controls.items())
             if low > high:
                 raise ValueError("The lowest temperature cannot be above the highest.")
             return "climate", "set_temperature", {
