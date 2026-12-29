@@ -355,7 +355,7 @@ class MainFrameTests(unittest.TestCase):
             with self.subTest(letters=letters, gap=gap):
                 frame.views.Set(views)
                 frame.views.SetSelection(0)
-                frame.typeahead_text = ""
+                frame.views_typeahead.text = ""
                 self.assertEqual(self._type(frame, frame.views, letters, gap), expected)
         frame.Destroy()
 
@@ -366,7 +366,7 @@ class MainFrameTests(unittest.TestCase):
         frame.item_list.SetSelection(3)
         # The search carries on from the current row instead of going back to the top.
         self.assertEqual(self._type(frame, frame.item_list, "front l", 0.8)[-1], "Front light")
-        frame.typeahead_text = ""
+        frame.items_typeahead.text = ""
         self.assertEqual(self._type(frame, frame.item_list, "fs", 1.2), ["Freezer", "Shed"])
         frame.Destroy()
 

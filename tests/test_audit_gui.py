@@ -84,7 +84,7 @@ def test_generic_action_targets_include_all_domains():
     client.states.return_value = [Entity("light.hall", "Hall", "on"), Entity("switch.fan", "Fan", "on")]
     dialog = ActionRunnerDialog(parent, client)
     try:
-        assert len(dialog.target_entities) == 2
+        assert len(dialog.target_choices) == 2
         assert _target_domains({}) is None
         assert _target_domains({"target": {}}) == set()
     finally:

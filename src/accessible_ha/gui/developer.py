@@ -7,6 +7,7 @@ import json
 import wx
 
 from accessible_ha.gui.dialogs import AccessibleDialog, show_status
+from accessible_ha.gui.lists import MENU_TYPEAHEAD_RESET_SECONDS, AfterPause, set_rows, type_to_find
 from accessible_ha.gui.network_task import run_network_task
 from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError, HomeAssistantRestClient
 from accessible_ha.models import Entity
@@ -53,6 +54,7 @@ class DeveloperToolsDialog(wx.Dialog):
         self.CentreOnParent()
         open_button.Bind(wx.EVT_BUTTON, self.on_open)
         self.tools.Bind(wx.EVT_LISTBOX_DCLICK, self.on_open)
+        type_to_find(self.tools, MENU_TYPEAHEAD_RESET_SECONDS)
         close_button.Bind(wx.EVT_BUTTON, lambda _event: self.EndModal(wx.ID_CLOSE))
         self.Bind(wx.EVT_CLOSE, lambda _event: self.EndModal(wx.ID_CLOSE))
         self.tools.SetFocus()
@@ -78,9 +80,9 @@ class ActionRunnerDialog(AccessibleDialog):
         self.client = client
         self.actions: list[tuple[str, str, dict[str, object]]] = []
         self.entities: list[Entity] = []
-        self.target_entities: list[Entity] = []
         self.areas: list[tuple[str, str]] = []
         self.devices: list[tuple[str, str]] = []
+        self._listed_domains: frozenset[str] | None | str = "nothing listed"  # what the targets were listed for
         self.target_choices: list[tuple[str, str]] = []  # (data key, id) matching list rows after "No target"
         self.field_controls: dict[str, wx.TextCtrl] = {}
         sizer = wx.BoxSizer(wx.VERTICAL)
@@ -89,7 +91,9 @@ class ActionRunnerDialog(AccessibleDialog):
         self.action_list.SetName("Available actions")
         sizer.Add(self.action_list, 1, wx.ALL | wx.EXPAND, 10)
         sizer.Add(wx.StaticText(self, label="&Target:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
-        self.target_list = wx.ListBox(self, style=wx.LB_SINGLE, size=(-1, 110))
+        # A minimum width too, or every layout measures the text of every target.
+        self.target_list = wx.ListBox(self, style=wx.LB_SINGLE, size=(200, 110))
+        self.target_list.SetMinSize((200, 110))
         self.target_list.SetName("Action target")
         sizer.Add(self.target_list, 0, wx.ALL | wx.EXPAND, 10)
         self.fields_panel = wx.Panel(self)
@@ -108,7 +112,11 @@ class ActionRunnerDialog(AccessibleDialog):
         self.status = wx.StaticText(self, label="")
         sizer.Add(self.status, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM | wx.EXPAND, 10)
         self.finish_layout(sizer, self.action_list)
-        self.action_list.Bind(wx.EVT_LISTBOX, self.on_action_change)
+        self.action_pause = AfterPause(self, lambda: self.on_action_change(None))
+        self.action_list.Bind(wx.EVT_LISTBOX, lambda _event: self.action_pause.request())
+        self.action_list.Bind(wx.EVT_KILL_FOCUS, self.on_leave_actions)
+        type_to_find(self.action_list)
+        type_to_find(self.target_list)
         self.Bind(wx.EVT_BUTTON, self.on_run, id=wx.ID_OK)
         self.load_actions()
 
@@ -137,9 +145,9 @@ class ActionRunnerDialog(AccessibleDialog):
                 details = description if isinstance(description, dict) else {}
                 self.actions.append((str(domain), str(action), details))
         self.actions.sort(key=lambda entry: f"{entry[0]}.{entry[1]}".casefold())
-        self.action_list.Set([f"{domain}.{action}" for domain, action, _details in self.actions])
+        set_rows(self.action_list, [f"{domain}.{action}" for domain, action, _details in self.actions],
+                 0 if self.actions else wx.NOT_FOUND)
         if self.actions:
-            self.action_list.SetSelection(0)
             self.on_action_change(None)
 
     def selected_action(self) -> tuple[str, str, dict[str, object]] | None:
@@ -148,29 +156,16 @@ class ActionRunnerDialog(AccessibleDialog):
             return None
         return self.actions[index]
 
+    def on_leave_actions(self, event: wx.FocusEvent) -> None:
+        self.action_pause.finish()  # the targets and fields must be ready to move to
+        event.Skip()
+
     def on_action_change(self, _event: wx.CommandEvent | None) -> None:
         selected = self.selected_action()
         if selected is None:
             return
         domain, _action, details = selected
-        target_domains = _target_domains(details)
-        if target_domains is None:
-            self.target_entities = []
-        else:
-            self.target_entities = [
-                entity for entity in self.entities if not target_domains or entity.domain in target_domains
-            ]
-        labels = ["No target", *(entity.spoken_label() for entity in self.target_entities)]
-        self.target_choices = [("entity_id", entity.entity_id) for entity in self.target_entities]
-        if target_domains is not None:
-            # Home Assistant acts on the matching entities in an area or device, so any
-            # action with a target takes both, even if its description only lists entities.
-            labels += [f"Area: {name}" for _id, name in self.areas]
-            self.target_choices += [("area_id", area_id) for area_id, _name in self.areas]
-            labels += [f"Device: {name}" for _id, name in self.devices]
-            self.target_choices += [("device_id", device_id) for device_id, _name in self.devices]
-        self.target_list.Set(labels)
-        self.target_list.SetSelection(0)
+        self._list_targets(_target_domains(details))
         for child in self.fields_panel.GetChildren():
             child.Destroy()
         self.fields_sizer.Clear()
@@ -196,7 +191,28 @@ class ActionRunnerDialog(AccessibleDialog):
         self.fields_panel.Layout()
         self.Layout()
 
+    def _list_targets(self, domains: set[str] | None) -> None:
+        listed_for = None if domains is None else frozenset(domains)
+        if listed_for == self._listed_domains:
+            self.target_list.SetSelection(0)
+            return
+        self._listed_domains = listed_for
+        labels = ["No target"]
+        self.target_choices = []
+        if domains is not None:
+            entities = [entity for entity in self.entities if not domains or entity.domain in domains]
+            labels += [entity.spoken_label() for entity in entities]
+            self.target_choices += [("entity_id", entity.entity_id) for entity in entities]
+            # Home Assistant acts on the matching entities in an area or device, so any
+            # action with a target takes both, even if its description only lists entities.
+            labels += [f"Area: {name}" for _id, name in self.areas]
+            self.target_choices += [("area_id", area_id) for area_id, _name in self.areas]
+            labels += [f"Device: {name}" for _id, name in self.devices]
+            self.target_choices += [("device_id", device_id) for device_id, _name in self.devices]
+        set_rows(self.target_list, labels, 0)
+
     def on_run(self, _event: wx.CommandEvent) -> None:
+        self.action_pause.finish()
         selected = self.selected_action()
         if selected is None:
             show_status(self.status, "Choose an action.")
@@ -285,7 +301,10 @@ class StatesDialog(wx.Dialog):
         self.SetEscapeId(wx.ID_CLOSE)
         self.CentreOnParent()
         self.list.Bind(wx.EVT_LISTBOX, lambda _event: self.show_details())
-        self.filter.Bind(wx.EVT_TEXT, lambda _event: self.apply_filter())
+        type_to_find(self.list)
+        self.filter_pause = AfterPause(self, self.apply_filter)
+        self.filter.Bind(wx.EVT_TEXT, lambda _event: self.filter_pause.request())
+        self.filter.Bind(wx.EVT_KILL_FOCUS, self.on_leave_filter)
         edit_button.Bind(wx.EVT_BUTTON, self.on_edit)
         refresh_button.Bind(wx.EVT_BUTTON, lambda _event: self.refresh_entities())
         close_button.Bind(wx.EVT_BUTTON, lambda _event: self.EndModal(wx.ID_CLOSE))
@@ -306,6 +325,10 @@ class StatesDialog(wx.Dialog):
             return
         self.apply_filter()
 
+    def on_leave_filter(self, event: wx.FocusEvent) -> None:
+        self.filter_pause.finish()
+        event.Skip()
+
     def apply_filter(self) -> None:
         selected = self.selected_entity()
         query = self.filter.GetValue().strip().casefold()
@@ -316,13 +339,13 @@ class StatesDialog(wx.Dialog):
             or query in entity.name.casefold()
             or query in entity.entity_id.casefold()
         ]
-        self.list.Set([entity.spoken_label() for entity in self.entities])
-        if self.entities:
-            self.list.SetSelection(next(
-                (index for index, entity in enumerate(self.entities)
-                 if selected is not None and entity.entity_id == selected.entity_id),
-                0,
-            ))
+        index = next(
+            (index for index, entity in enumerate(self.entities)
+             if selected is not None and entity.entity_id == selected.entity_id),
+            0,
+        )
+        set_rows(self.list, [entity.spoken_label() for entity in self.entities],
+                 index if self.entities else wx.NOT_FOUND)
         self.show_details()
 
     def show_details(self) -> None:
@@ -411,6 +434,7 @@ class EventRunnerDialog(AccessibleDialog):
         sizer.Add(self.status, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM | wx.EXPAND, 10)
         self.finish_layout(sizer, self.event_list)
         self.event_list.Bind(wx.EVT_LISTBOX, self.on_event_change)
+        type_to_find(self.event_list)
         self.Bind(wx.EVT_BUTTON, self.on_fire, id=wx.ID_OK)
         self.load_events()
 

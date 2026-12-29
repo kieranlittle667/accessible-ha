@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import platform
 import threading
-import time
 import webbrowser
 
 import wx
@@ -13,6 +12,7 @@ import wx
 from accessible_ha.accessibility.speech import ScreenReaderOutput
 from accessible_ha.administration import DemoAdministrationController
 from accessible_ha.demo import BlankEntityController, DemoEntityController
+from accessible_ha.gui.lists import MENU_TYPEAHEAD_RESET_SECONDS, TypeAhead
 from accessible_ha.gui.settings import HotkeyValidationError, parse_global_hotkey
 from accessible_ha.homeassistant.auth import (
     HomeAssistantOAuth,
@@ -76,10 +76,6 @@ UPDATE_CHECK_INTERVALS = {
     "Daily": timedelta(days=1),
     "Weekly": timedelta(days=7),
 }
-# Letters typed within this long of each other spell out a name.
-TYPEAHEAD_RESET_SECONDS = 1.0
-# Shorter in Views, where people also press one letter after another to move about.
-VIEW_TYPEAHEAD_RESET_SECONDS = 0.3
 
 
 class MainFrame(wx.Frame):
@@ -96,9 +92,8 @@ class MainFrame(wx.Frame):
         self.speech = ScreenReaderOutput()
         self.pending_announcement: wx.CallLater | None = None
         self.search_query = ""
-        self.typeahead_text = ""
-        self.typeahead_last_at: float | None = None
-        self.typeahead_target: wx.ListBox | None = None
+        self.views_typeahead = TypeAhead(MENU_TYPEAHEAD_RESET_SECONDS)
+        self.items_typeahead = TypeAhead()
         self.macos_context_menu = None
         self.items: list[Entity | ActivityEntry] = []
         self._shown_list: tuple[str, str] | None = None  # view and search behind self.items
@@ -854,12 +849,10 @@ class MainFrame(wx.Frame):
         such as "front door". Without this check, typing "front door" would run
         the action of the item matching "front" (for example unlock a door).
         """
-        if self.typeahead_target is not target or not self.typeahead_text:
-            return False
-        if self.typeahead_last_at is None:
-            return False
-        current_time = time.monotonic() if now is None else now
-        return current_time - self.typeahead_last_at <= TYPEAHEAD_RESET_SECONDS
+        return self._typeahead_for(target).in_progress(now)
+
+    def _typeahead_for(self, target: wx.ListBox) -> TypeAhead:
+        return self.views_typeahead if target is self.views else self.items_typeahead
 
     def _handle_typeahead_key(self, event: wx.KeyEvent, target: wx.ListBox) -> bool:
         if event.ControlDown() or event.AltDown() or event.MetaDown():
@@ -875,46 +868,17 @@ class MainFrame(wx.Frame):
     def _select_by_typeahead(
         self, target: wx.ListBox, character: str, now: float | None = None
     ) -> bool:
-        current_time = time.monotonic() if now is None else now
-        pause = VIEW_TYPEAHEAD_RESET_SECONDS if target is self.views else TYPEAHEAD_RESET_SECONDS
-        if (
-            self.typeahead_target is not target
-            or self.typeahead_last_at is None
-            or current_time - self.typeahead_last_at > pause
-        ):
-            self.typeahead_text = ""
-        self.typeahead_target = target
-        self.typeahead_last_at = current_time
-        letter = character.casefold()
-        query = f"{self.typeahead_text}{letter}"
-        names = [label.casefold() for label in target.GetStrings()]
-        current = target.GetSelection()
-        index = wx.NOT_FOUND
-        if self.typeahead_text and self.typeahead_text != letter:
-            # More of the same name can keep to the current row.
-            index = self._next_name(names, query, max(current, 0))
+        index = self._typeahead_for(target).find(
+            target.GetStrings(), target.GetSelection(), character, now
+        )
         if index == wx.NOT_FOUND:
-            # A letter by itself, or one that doesn't continue the name, moves on to the next match.
-            query = letter
-            index = self._next_name(names, query, current + 1)
-        if index == wx.NOT_FOUND:
-            self.typeahead_text = ""
             return True
-        self.typeahead_text = query
         target.SetSelection(index)
         if target is self.views:
             self._load_view_soon()
         else:
             self.on_selection(None)
         return True
-
-    @staticmethod
-    def _next_name(names: list[str], prefix: str, start: int) -> int:
-        """The first name from start onwards, wrapping round, that begins with prefix."""
-        for position in (*range(start, len(names)), *range(min(start, len(names)))):
-            if names[position].startswith(prefix):
-                return position
-        return wx.NOT_FOUND
 
     def on_primary_action(self, _event: wx.CommandEvent | None) -> None:
         item = self.selected_item()

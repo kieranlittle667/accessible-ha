@@ -5,6 +5,7 @@ from __future__ import annotations
 import wx
 
 from accessible_ha.gui.dialogs import show_status
+from accessible_ha.gui.lists import type_to_find
 from accessible_ha.models import domain_view_label
 
 
@@ -102,6 +103,7 @@ class CustomHotkeyDialog(wx.Dialog):
         self.toggle_modifier_button.Bind(wx.EVT_BUTTON, self._toggle_modifier)
         self.modifier_list.Bind(wx.EVT_CHAR_HOOK, self._on_modifier_key)
         self.key_list.Bind(wx.EVT_LISTBOX, self._on_key_change)
+        type_to_find(self.key_list)
         self.Bind(wx.EVT_BUTTON, self._validate, id=wx.ID_OK)
         self._refresh_modifiers()
         self._update_preview()
@@ -240,6 +242,7 @@ class SettingsDialog(wx.Dialog):
         self.CentreOnParent()
         self.toggle_button.Bind(wx.EVT_BUTTON, self._toggle_selected)
         self.domain_list.Bind(wx.EVT_CHAR_HOOK, self._on_domain_key)
+        self.domain_typeahead = type_to_find(self.domain_list)
         self.custom_hotkey_button.Bind(wx.EVT_BUTTON, self._set_custom_hotkey)
         self._refresh_domain_list()
         self.domain_list.SetFocus()
@@ -271,6 +274,9 @@ class SettingsDialog(wx.Dialog):
         self.domain_list.SetFocus()
 
     def _on_domain_key(self, event: wx.KeyEvent) -> None:
+        if event.GetKeyCode() == wx.WXK_SPACE and self.domain_typeahead.in_progress():
+            event.Skip()  # part of a name such as "binary sensors"
+            return
         if event.GetKeyCode() in (wx.WXK_SPACE, wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
             self._toggle_selected(None)
             return
