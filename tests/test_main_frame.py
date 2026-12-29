@@ -331,22 +331,105 @@ class MainFrameTests(unittest.TestCase):
         self.assertEqual(visited, ["Scenes", "Scripts", "Sensors", "Switches", "Scenes"])
         frame.Destroy()
 
-    def test_slow_view_loading_does_not_split_a_typed_name(self) -> None:
+    def _long_view_frame(self, count=250):
+        controller = LiveEntityController(DummyClient())
+        controller.refresh()
+        for number in range(count):
+            controller.entities.upsert(Entity(f"sensor.s{number:03}", f"Sensor {number:03}", "1"))
+        for number in range(3):
+            controller.entities.upsert(Entity(f"switch.s{number}", f"Switch {number}", "on"))
+        frame = MainFrame(controller, self.config)
+        self.addCleanup(self._destroy_frame, frame)
+        # Steps are run by hand below, so the real timer must not add any.
+        frame.view_load_timer = Mock()
+        frame._request_auto_refresh = Mock()
+        return frame, controller
+
+    def _move_to(self, frame, view) -> None:
+        frame.views.SetSelection(frame.view_order.index(view))
+        frame.on_view_changed(None)
+
+    def test_moving_past_long_views_loads_nothing_until_the_user_stops(self) -> None:
+        frame, _controller = self._long_view_frame()
+        with patch.object(frame, "_read_view", wraps=frame._read_view) as read_view:
+            for view in ("All entities", "Sensors", "Switches"):
+                self._move_to(frame, view)
+                self.assertEqual(frame.item_list.GetCount(), 0)
+                self.assertIsNone(frame.selected_item())
+            for character in "sen":
+                frame._select_by_typeahead(frame.views, character)
+            read_view.assert_not_called()
+            frame._request_auto_refresh.assert_not_called()
+        self.assertEqual(frame.current_view(), "Sensors")
+        frame.on_view_load_timer(None)
+        self.assertEqual(frame.item_list.GetCount(), 100)
+        self.assertEqual(frame.selected_item().name, "Sensor 000")
+        self._move_to(frame, "Switches")
+        frame.on_view_load_timer(None)
+        self.assertEqual(
+            list(frame.item_list.GetStrings()), [item.spoken_label() for item in frame.items]
+        )
+        self.assertEqual(frame.item_list.GetCount(), 3)
+        frame._request_auto_refresh.assert_called_once_with(queue_if_busy=True)
+        frame.Destroy()
+
+    def test_the_timer_loads_the_view_the_user_stopped_on(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
         self.addCleanup(self._destroy_frame, frame)
-        frame.views.Set(["Calendars", "Scenes", "Scripts"])
-        clock = [1.0]
+        self._move_to(frame, "Lights")
+        self.assertTrue(frame.view_load_timer.IsRunning())
+        frame.view_load_timer.Notify()
+        self.assertGreater(frame.item_list.GetCount(), 0)
+        self.assertEqual(frame.item_list.GetCount(), len(frame.items))
+        self.assertFalse(frame.view_load_timer.IsRunning())
+        frame.Destroy()
 
-        def slow_refresh() -> None:
-            clock[0] += 3
-
-        with (
-            patch.object(frame, "refresh_views", side_effect=slow_refresh),
-            patch("accessible_ha.gui.main_frame.time.monotonic", side_effect=lambda: clock[0]),
+    def test_entering_the_items_list_finishes_loading_it(self) -> None:
+        for enter in (
+            lambda frame: frame.on_open_view(None),
+            lambda frame: frame.on_item_list_focus(Mock()),
         ):
-            for character in "scr":
-                frame._select_by_typeahead(frame.views, character)
-        self.assertEqual(frame.views.GetStringSelection(), "Scripts")
+            for steps in range(3):
+                with self.subTest(steps=steps):
+                    frame, _controller = self._long_view_frame()
+                    self._move_to(frame, "Sensors")
+                    for _step in range(steps):
+                        frame.on_view_load_timer(None)
+                    enter(frame)
+                    self.assertEqual(
+                        list(frame.item_list.GetStrings()),
+                        [item.spoken_label() for item in frame.items],
+                    )
+                    self.assertEqual(frame.item_list.GetCount(), 250)
+                    self.assertEqual(frame.item_list.GetSelection(), 0)
+                    frame.Destroy()
+
+    def test_changes_during_loading_are_shown_once_it_finishes(self) -> None:
+        frame, controller = self._long_view_frame()
+        self._move_to(frame, "Sensors")
+        frame.on_view_load_timer(None)
+        controller.entities.upsert(Entity("sensor.s001", "Sensor 001", "99"))
+        with patch.object(frame, "refresh_views", wraps=frame.refresh_views) as refresh:
+            frame._flush_live_changes()
+            refresh.assert_not_called()
+            self.assertEqual(frame.item_list.GetCount(), 100)
+            frame.on_view_load_timer(None)
+            frame.on_view_load_timer(None)
+            refresh.assert_called_once_with()
+        self.assertEqual(frame.item_list.GetCount(), 250)
+        self.assertIn("99", frame.item_list.GetString(1))
+        frame.Destroy()
+
+    def test_selected_item_is_kept_when_the_next_view_contains_it(self) -> None:
+        frame, _controller = self._long_view_frame()
+        self._move_to(frame, "Sensors")
+        frame.on_open_view(None)
+        frame.item_list.SetSelection(180)
+        self._move_to(frame, "Switches")
+        self._move_to(frame, "All entities")
+        for _step in range(3):
+            frame.on_view_load_timer(None)
+        self.assertEqual(frame.selected_item().name, "Sensor 180")
         frame.Destroy()
 
     def _logbook_frame(self, entries):
