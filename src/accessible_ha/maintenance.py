@@ -1,4 +1,4 @@
-"""What needs attention in a Home Assistant installation: repairs, updates and unavailable entities."""
+"""What needs attention in Home Assistant: repairs, updates, integrations, batteries and unavailable entities."""
 
 from __future__ import annotations
 
@@ -8,13 +8,23 @@ import re
 from typing import TYPE_CHECKING
 
 from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError
-from accessible_ha.homeassistant.websocket_commands import list_repairs
+from accessible_ha.homeassistant.websocket_commands import list_config_entries, list_repairs
 from accessible_ha.models import Entity
 
 if TYPE_CHECKING:
     from accessible_ha.homeassistant.live_controller import LiveEntityController
 
 SEVERITIES = ("critical", "error", "warning")
+DEFAULT_BATTERY_LEVEL = 20
+# The states of an integration that isn't working, in Home Assistant's words, the worst first.
+PROBLEM_STATES = {
+    "setup_error": "failed to set up",
+    "migration_error": "migration error",
+    "failed_unload": "failed to unload",
+    "setup_retry": "failed setup, will retry",
+    "not_loaded": "not loaded",
+}
+RELOADABLE_STATES = {"setup_error", "setup_retry", "not_loaded"}
 
 
 @dataclass(slots=True)
@@ -63,6 +73,52 @@ class UnavailableEntities:
                 *map(_entity_line, self.not_supplied),
             ]
         return "\n".join(lines)
+
+
+@dataclass(slots=True)
+class IntegrationProblem:
+    """An integration that has been set up but isn't working."""
+
+    entry_id: str
+    name: str
+    integration: str
+    state: str
+    reason: str
+
+    @property
+    def summary(self) -> str:
+        state = PROBLEM_STATES[self.state]
+        return state if self.integration == self.name else f"{self.integration}, {state}"
+
+    @property
+    def can_reload(self) -> bool:
+        return self.state in RELOADABLE_STATES
+
+    def details(self) -> str:
+        lines = [self.name, f"Integration: {self.integration}",
+                 f"State: {PROBLEM_STATES[self.state]}", f"Reason: {self.reason or 'not given, check the logs'}"]
+        if not self.can_reload:
+            lines.append("Restart Home Assistant to try this integration again.")
+        return "\n".join(lines)
+
+
+@dataclass(slots=True)
+class LowBattery:
+    entity: Entity
+    level: float | None  # None if it only reports that it's low
+
+    @property
+    def summary(self) -> str:
+        text = "low" if self.level is None else f"{self.level:g}%"
+        return text if self.entity.area == "Unassigned" else f"{text}, {self.entity.area}"
+
+    def details(self, integration: str) -> str:
+        lines = [self.entity.name, f"Battery: {'low' if self.level is None else f'{self.level:g}%'}"]
+        if self.entity.area != "Unassigned":
+            lines.append(f"Area: {self.entity.area}")
+        if integration:
+            lines.append(f"Integration: {integration}")
+        return "\n".join([*lines, f"Entity: {self.entity.entity_id}"])
 
 
 @dataclass(slots=True)
@@ -142,6 +198,56 @@ def unavailable_entities(client, entities: Iterable[Entity]) -> list[Unavailable
         # Home Assistant marks entities it only knows from its own records as restored.
         (group.not_supplied if entity.attributes.get("restored") else group.offline).append(entity)
     return sorted(groups.values(), key=lambda group: (not group.integration, group.name.casefold()))
+
+
+def integration_problems(client) -> list[IntegrationProblem]:
+    """Integrations that aren't working, leaving out any that are disabled or were never added."""
+    data = client.websocket_command(list_config_entries(1))
+    if not isinstance(data, list):
+        raise HomeAssistantRequestError("Home Assistant returned an invalid integrations list.")
+    entries = [
+        entry for entry in data
+        if isinstance(entry, dict) and _text(entry, "state") in PROBLEM_STATES and _text(entry, "entry_id")
+        and not entry.get("disabled_by") and entry.get("source") != "ignore"
+    ]
+    names = integration_names(client, (_text(entry, "domain") for entry in entries))
+    texts = _translations(client, "exceptions", (
+        _reason_domain(entry) for entry in entries if _text(entry, "error_reason_translation_key")))
+    problems = []
+    for entry in entries:
+        domain = _text(entry, "domain")
+        integration = names.get(domain, domain or "Unknown integration")
+        key = f"component.{_reason_domain(entry)}.exceptions.{_text(entry, 'error_reason_translation_key')}.message"
+        placeholders = entry.get("error_reason_translation_placeholders")
+        reason = _readable(texts.get(key) or _text(entry, "reason"),
+                           placeholders if isinstance(placeholders, dict) else {})
+        problems.append(IntegrationProblem(
+            _text(entry, "entry_id"), _text(entry, "title") or integration, integration, _text(entry, "state"), reason))
+    states = list(PROBLEM_STATES)
+    return sorted(problems, key=lambda problem: (states.index(problem.state), problem.name.casefold()))
+
+
+def _reason_domain(entry: dict[str, object]) -> str:
+    return _text(entry, "error_reason_translation_domain") or _text(entry, "domain")
+
+
+def low_batteries(entities: Iterable[Entity], level: int = DEFAULT_BATTERY_LEVEL) -> list[LowBattery]:
+    """Batteries at or below a level, the lowest first, then any that only say they're low."""
+    found = []
+    for entity in entities:
+        if entity.hidden or entity.attributes.get("device_class") != "battery":
+            continue
+        if entity.domain == "binary_sensor" and entity.state == "on":
+            found.append(LowBattery(entity, None))
+        elif entity.domain == "sensor":
+            try:
+                charge = float(entity.state)
+            except ValueError:
+                continue  # unavailable or unknown
+            if charge <= level:
+                found.append(LowBattery(entity, charge))
+    return sorted(found, key=lambda battery: (
+        battery.level is None, battery.level or 0, battery.entity.name.casefold()))
 
 
 def startup_summary(controller: LiveEntityController, wanted: set[str]) -> tuple[list[SummaryRow], str]:

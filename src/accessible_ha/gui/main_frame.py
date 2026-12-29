@@ -26,7 +26,7 @@ from accessible_ha.homeassistant.connection import ConnectionSettings, Connectio
 from accessible_ha.homeassistant.live_controller import LiveEntityController
 from accessible_ha.homeassistant.live_socket import LiveStateSubscription
 from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError, HomeAssistantRestClient
-from accessible_ha.maintenance import SummaryRow, startup_summary
+from accessible_ha.maintenance import DEFAULT_BATTERY_LEVEL, SummaryRow, startup_summary
 from accessible_ha.models import ActivityEntry, Entity, EntityCollection, domain_view_label, sort_activity
 from accessible_ha.security.credential_store import CredentialStore
 from accessible_ha import __version__
@@ -69,6 +69,7 @@ VIEW_LOAD_ROWS = 100
 # How often an update offer or the startup summary looks again for a moment to appear.
 UPDATE_OFFER_RETRY_MS = 5_000
 STARTUP_SUMMARY_KEY = "startup_summary"
+BATTERY_LEVEL_KEY = "low_battery_level"
 UPDATE_CHECK_FREQUENCY_KEY = "update_check_frequency"
 LAST_UPDATE_CHECK_KEY = "last_update_check_utc"
 UPDATE_CHECK_INTERVALS = {
@@ -1350,6 +1351,7 @@ class MainFrame(wx.Frame):
             self.global_hotkey_text,
             self.config.Read(UPDATE_CHECK_FREQUENCY_KEY, "Startup"),
             self._startup_summary_options(),
+            self._battery_level(),
         )
         if dialog.ShowModal() == wx.ID_OK:
             self.hidden_domains = dialog.hidden_domains()
@@ -1360,6 +1362,7 @@ class MainFrame(wx.Frame):
             frequency_changed = frequency != self.config.Read(UPDATE_CHECK_FREQUENCY_KEY, "Startup")
             self.config.Write(UPDATE_CHECK_FREQUENCY_KEY, frequency)
             self.config.Write(STARTUP_SUMMARY_KEY, "|".join(sorted(dialog.startup_summary())))
+            self.config.Write(BATTERY_LEVEL_KEY, str(dialog.battery_level()))
             self.config.Flush()
             if frequency_changed:
                 self.start_automatic_update_checks()
@@ -1437,6 +1440,10 @@ class MainFrame(wx.Frame):
 
     def _startup_summary_options(self) -> set[str]:
         return {option for option in self.config.Read(STARTUP_SUMMARY_KEY, "repairs|updates").split("|") if option}
+
+    def _battery_level(self) -> int:
+        level = self.config.Read(BATTERY_LEVEL_KEY, "")
+        return int(level) if level.isdecimal() else DEFAULT_BATTERY_LEVEL
 
     def _begin_startup_summary(self) -> None:
         """Look for what needs attention, the first time the app connects."""
@@ -1583,7 +1590,7 @@ class MainFrame(wx.Frame):
         if isinstance(self.controller, LiveEntityController):
             dialog = LiveAdministrationDialog(
                 self,
-                LiveAdministrationController(self.controller),
+                LiveAdministrationController(self.controller, self._battery_level()),
                 self.announce_after_focus,
                 section,
                 item_id,

@@ -321,7 +321,12 @@ class AdministrationDialog(wx.Dialog):
 
 
 class LiveAdministrationDialog(wx.Dialog):
-    EMPTY = {"Repairs": "No repairs needed.", "Maintenance": "No unavailable entities."}
+    EMPTY = {
+        "Repairs": "No repairs needed.",
+        "Integrations with problems": "No integrations with problems.",
+        "Low batteries": "No low batteries.",
+        "Maintenance": "No unavailable entities.",
+    }
 
     def __init__(
         self,
@@ -356,7 +361,7 @@ class LiveAdministrationDialog(wx.Dialog):
         self.details = wx.TextCtrl(self, style=wx.TE_MULTILINE | wx.TE_READONLY)
         self.details.SetName("Item details")
         sizer.Add(self.details, 1, wx.ALL | wx.EXPAND, 10)
-        actions = wx.BoxSizer(wx.HORIZONTAL)
+        actions = wx.WrapSizer(wx.HORIZONTAL)
         self.edit_button = wx.Button(self, label="&Edit...")
         self.trace_button = wx.Button(self, label="&Traces...")
 
@@ -366,6 +371,8 @@ class LiveAdministrationDialog(wx.Dialog):
         self.delete_button = wx.Button(self, label="&Delete...")
 
         self.dismiss_button = wx.Button(self, label="D&ismiss")
+        self.ignore_button = wx.Button(self, label="I&gnore")
+        self.reload_button = wx.Button(self, label="Re&load")
         self.refresh_button = wx.Button(self, label="&Refresh")
         close_button = wx.Button(self, wx.ID_CLOSE, "&Close")
         for button in (
@@ -378,11 +385,13 @@ class LiveAdministrationDialog(wx.Dialog):
             self.delete_button,
 
             self.dismiss_button,
+            self.ignore_button,
+            self.reload_button,
             self.refresh_button,
             close_button,
         ):
-            actions.Add(button, 0, wx.RIGHT, 8)
-        sizer.Add(actions, 0, wx.ALL | wx.ALIGN_RIGHT, 10)
+            actions.Add(button, 0, wx.RIGHT | wx.BOTTOM, 8)
+        sizer.Add(actions, 0, wx.ALL | wx.EXPAND, 10)
         self.status = wx.StaticText(self, label="")
         sizer.Add(self.status, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM | wx.EXPAND, 10)
         self.SetSizer(sizer)
@@ -403,6 +412,8 @@ class LiveAdministrationDialog(wx.Dialog):
         self.delete_button.Bind(wx.EVT_BUTTON, self.on_delete)
 
         self.dismiss_button.Bind(wx.EVT_BUTTON, self.on_dismiss)
+        self.ignore_button.Bind(wx.EVT_BUTTON, self.on_ignore)
+        self.reload_button.Bind(wx.EVT_BUTTON, self.on_reload)
         self.refresh_button.Bind(wx.EVT_BUTTON, self.on_refresh)
         close_button.Bind(wx.EVT_BUTTON, lambda _event: self.EndModal(wx.ID_CLOSE))
         self.Bind(wx.EVT_CLOSE, lambda _event: self.EndModal(wx.ID_CLOSE))
@@ -455,6 +466,12 @@ class LiveAdministrationDialog(wx.Dialog):
         self.new_button.Enable(self.selected_section() in {"Automations", "Scripts"})
 
         self.dismiss_button.Enable(bool(item and self.controller.can_dismiss(item)))
+        self.ignore_button.Enable(bool(item and self.controller.can_ignore(item)))
+        label = "Stop i&gnoring" if item and self.controller.is_ignored(item) else "I&gnore"
+        if self.ignore_button.GetLabel() != label:
+            self.ignore_button.SetLabel(label)
+            self.Layout()
+        self.reload_button.Enable(bool(item and self.controller.can_reload(item)))
 
     def on_section_change(self, _event: wx.CommandEvent) -> None:
         """Load the category once the user stops on it, without a dialog in the way."""
@@ -580,6 +597,16 @@ class LiveAdministrationDialog(wx.Dialog):
             self.status.SetLabel(str(error))
             self.announce(str(error))
         self.list.SetFocus()
+
+    def on_ignore(self, _event: wx.CommandEvent) -> None:
+        item = self.selected_item()
+        if item is not None and self.controller.can_ignore(item):
+            self._perform(lambda: self.controller.toggle_ignored(item), "Updating repair...", item.item_id)
+
+    def on_reload(self, _event: wx.CommandEvent) -> None:
+        item = self.selected_item()
+        if item is not None and self.controller.can_reload(item):
+            self._perform(lambda: self.controller.reload(item), "Reloading integration...", item.item_id)
 
     def on_run(self, _event: wx.CommandEvent) -> None:
         item = self.selected_item()

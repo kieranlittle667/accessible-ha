@@ -81,6 +81,18 @@ def list_repairs(message_id: int) -> dict[str, Any]:
     return {"id": message_id, "type": "repairs/list_issues"}
 
 
+def ignore_repair(message_id: int, domain: str, issue_id: str, ignore: bool) -> dict[str, Any]:
+    return {
+        "id": message_id, "type": "repairs/ignore_issue",
+        "domain": domain, "issue_id": issue_id, "ignore": ignore,
+    }
+
+
+def list_config_entries(message_id: int) -> dict[str, Any]:
+    """Every integration that has been set up, with its state."""
+    return {"id": message_id, "type": "config_entries/get"}
+
+
 def get_translations(message_id: int, category: str, integrations: list[str]) -> dict[str, Any]:
     return {
         "id": message_id, "type": "frontend/get_translations",

@@ -17,12 +17,15 @@ from accessible_ha.homeassistant.websocket_commands import (
     list_traces,
 
     get_persistent_notifications,
+    ignore_repair,
     list_lovelace_dashboards,
     save_lovelace_configuration,
     validate_automation_parts,
     validate_config_parts,
 )
-from accessible_ha.maintenance import load_repairs, unavailable_entities
+from accessible_ha.maintenance import (
+    DEFAULT_BATTERY_LEVEL, integration_names, integration_problems, load_repairs, low_batteries, unavailable_entities,
+)
 from accessible_ha.models import Entity
 
 
@@ -33,6 +36,8 @@ LIVE_ADMIN_SECTIONS = (
     "Scripts",
     "Notifications",
     "Repairs",
+    "Integrations with problems",
+    "Low batteries",
     "Maintenance",
     "System information",
     "Logs",
@@ -167,8 +172,9 @@ class LiveAdministrationController:
         "Scripts": "script",
     }
 
-    def __init__(self, controller: LiveEntityController) -> None:
+    def __init__(self, controller: LiveEntityController, battery_level: int = DEFAULT_BATTERY_LEVEL) -> None:
         self.controller = controller
+        self.battery_level = battery_level
 
     def items(self, section: str) -> list[AdministrationItem]:
         if section == "Dashboards":
@@ -192,6 +198,10 @@ class LiveAdministrationController:
             return self._notification_items()
         if section == "Repairs":
             return self._repair_items()
+        if section == "Integrations with problems":
+            return self._integration_items()
+        if section == "Low batteries":
+            return self._battery_items()
         if section == "Maintenance":
             return self._maintenance_items()
         if section == "System information":
@@ -267,6 +277,55 @@ class LiveAdministrationController:
         return [
             AdministrationItem(repair.item_id, "Repairs", repair.title, repair.summary, repair.issue, repair.details)
             for repair in load_repairs(self.controller.client)
+        ]
+
+    def can_ignore(self, item: AdministrationItem) -> bool:
+        return item.section == "Repairs" and all(
+            isinstance(item.configuration.get(key), str) for key in ("domain", "issue_id"))
+
+    def is_ignored(self, item: AdministrationItem) -> bool:
+        return item.section == "Repairs" and bool(item.configuration.get("ignored"))
+
+    def toggle_ignored(self, item: AdministrationItem) -> str:
+        if not self.can_ignore(item):
+            raise ValueError(f"{item.name} can't be ignored.")
+        ignore = not self.is_ignored(item)
+        self.controller.client.websocket_command(
+            ignore_repair(1, item.configuration["domain"], item.configuration["issue_id"], ignore))
+        return f"Repair {'ignored' if ignore else 'no longer ignored'}. {item.name}."
+
+    def _integration_items(self) -> list[AdministrationItem]:
+        return [
+            AdministrationItem(problem.entry_id, "Integrations with problems", problem.name, problem.summary,
+                               {"can_reload": problem.can_reload}, problem.details())
+            for problem in integration_problems(self.controller.client)
+        ]
+
+    def can_reload(self, item: AdministrationItem) -> bool:
+        return item.section == "Integrations with problems" and item.configuration.get("can_reload") is True
+
+    def reload(self, item: AdministrationItem) -> str:
+        """Set an integration up again and say how it went."""
+        if not self.can_reload(item):
+            raise ValueError(f"{item.name} can't be reloaded.")
+        client = self.controller.client
+        if client.reload_integration(item.item_id):
+            return f"Restart Home Assistant to finish reloading {item.name}."
+        problem = next((found for found in integration_problems(client) if found.entry_id == item.item_id), None)
+        if problem is None:
+            return f"Integration reloaded. {item.name}."
+        reason = f" {problem.reason}" if problem.reason else ""
+        return f"{item.name} still isn't working.{reason}"
+
+    def _battery_items(self) -> list[AdministrationItem]:
+        batteries = low_batteries(self.controller.cached_entities().all(), self.battery_level)
+        platforms = self.controller.client.entity_platforms
+        names = integration_names(
+            self.controller.client, (platforms.get(battery.entity.entity_id, "") for battery in batteries))
+        return [
+            AdministrationItem(battery.entity.entity_id, "Low batteries", battery.entity.name, battery.summary, {},
+                               battery.details(names.get(platforms.get(battery.entity.entity_id, ""), "")))
+            for battery in batteries
         ]
 
     def _maintenance_items(self) -> list[AdministrationItem]:

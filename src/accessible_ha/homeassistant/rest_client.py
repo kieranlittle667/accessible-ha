@@ -33,6 +33,7 @@ class _NoAuthenticatedRedirects(HTTPRedirectHandler):
 urlopen = build_opener(_NoAuthenticatedRedirects()).open
 
 REQUEST_DEADLINE_SECONDS = 60
+RELOAD_TIMEOUT_SECONDS = 120
 _CHUNK = 64 * 1024
 
 
@@ -336,12 +337,21 @@ class HomeAssistantRestClient:
             f"/api/config/{quote(kind, safe='')}/config/{quote(config_id, safe='')}",
         )
 
-    def _open(self, request: Request):
+    def reload_integration(self, entry_id: str) -> bool:
+        """Set an integration up again, and return whether Home Assistant needs a restart to finish."""
+        # Home Assistant only answers once the integration has loaded or failed.
+        data = self._request(
+            "POST", f"/api/config/config_entries/entry/{quote(entry_id, safe='')}/reload",
+            timeout=RELOAD_TIMEOUT_SECONDS,
+        )
+        return isinstance(data, dict) and data.get("require_restart") is True
+
+    def _open(self, request: Request, timeout: float = 30):
         context = self.connection.ssl_context()
         if context is None:
-            return urlopen(request, timeout=30)  # module attribute, so tests can patch it
+            return urlopen(request, timeout=timeout)  # module attribute, so tests can patch it
         opener = build_opener(_NoAuthenticatedRedirects(), HTTPSHandler(context=context))
-        return opener.open(request, timeout=30)
+        return opener.open(request, timeout=timeout)
 
     def websocket_command(self, command: dict[str, object]) -> object:
         return self._over_websocket(lambda socket: socket.command(command))
@@ -388,10 +398,10 @@ class HomeAssistantRestClient:
 
     def _request(
         self, method: str, path: str, payload: dict[str, object] | None = None,
-        *, parse_json: bool = True,
+        *, parse_json: bool = True, timeout: float = 30,
     ) -> object:
         try:
-            return self._send(method, path, payload, parse_json=parse_json)
+            return self._send(method, path, payload, parse_json=parse_json, timeout=timeout)
         except _TokenRejected:
             if self._token_refresher is None:
                 raise self._rejected_error() from None
@@ -403,7 +413,7 @@ class HomeAssistantRestClient:
                     "Please sign in again."
                 ) from error
             try:
-                return self._send(method, path, payload, parse_json=parse_json)
+                return self._send(method, path, payload, parse_json=parse_json, timeout=timeout)
             except _TokenRejected:
                 raise self._rejected_error() from None
 
@@ -415,7 +425,7 @@ class HomeAssistantRestClient:
 
     def _send(
         self, method: str, path: str, payload: dict[str, object] | None = None,
-        *, parse_json: bool = True,
+        *, parse_json: bool = True, timeout: float = 30,
     ) -> object:
         body = json.dumps(payload).encode("utf-8") if payload is not None else None
         request = Request(
@@ -428,7 +438,7 @@ class HomeAssistantRestClient:
             },
         )
         try:
-            with self._open(request) as response:
+            with self._open(request, timeout) as response:
                 raw = _read_with_deadline(response, 32 * 1024 * 1024, REQUEST_DEADLINE_SECONDS)
                 if not parse_json:
                     return raw.decode("utf-8")

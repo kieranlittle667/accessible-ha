@@ -38,6 +38,7 @@ def save_settings(frame, frequency):
     dialog.hotkey.return_value = ""
     dialog.update_frequency.return_value = frequency
     dialog.startup_summary.return_value = set()
+    dialog.battery_level.return_value = 20
     with patch("accessible_ha.gui.settings.SettingsDialog", return_value=dialog), \
             patch.object(frame, "_begin_update_check") as check:
         frame.on_view_settings(None)
