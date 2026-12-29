@@ -331,32 +331,43 @@ class MainFrameTests(unittest.TestCase):
         self.assertEqual(visited, ["Scenes", "Scripts", "Sensors", "Switches", "Scenes"])
         frame.Destroy()
 
-    def test_each_letter_moves_by_itself_in_views(self) -> None:
+    def _type(self, frame, target, letters, gap):
+        visited = []
+        for press, character in enumerate(letters):
+            frame._select_by_typeahead(target, character, now=1.0 + press * gap)
+            visited.append(target.GetStringSelection())
+        return visited
+
+    def test_views_take_single_letters_or_a_quickly_typed_name(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
         self.addCleanup(self._destroy_frame, frame)
-        for gap in (0.05, 0.4, 2.0):
-            with self.subTest(gap=gap):
-                frame.views.Set(["Logbook", "All entities", "Areas", "Assist satellites", "Scenes", "Scripts"])
+        views = ["Logbook", "All entities", "Assist satellites", "Events", "Scenes", "Scripts", "Sensors"]
+        for letters, gap, expected in (
+            ("ass", 0.4, ["All entities", "Scenes", "Scripts"]),
+            ("ass", 2.0, ["All entities", "Scenes", "Scripts"]),
+            ("ass", 0.1, ["All entities", "Assist satellites", "Assist satellites"]),
+            # A letter that doesn't continue the name moves on by itself.
+            ("ase", 0.1, ["All entities", "Assist satellites", "Events"]),
+            ("sss", 0.1, ["Scenes", "Scripts", "Sensors"]),
+            ("sens", 0.2, ["Scenes", "Sensors", "Sensors", "Sensors"]),
+            ("scr", 0.2, ["Scenes", "Scenes", "Scripts"]),
+        ):
+            with self.subTest(letters=letters, gap=gap):
+                frame.views.Set(views)
                 frame.views.SetSelection(0)
-                visited = []
-                for press, character in enumerate("assa"):
-                    frame._select_by_typeahead(frame.views, character, now=1.0 + press * gap)
-                    visited.append(frame.views.GetStringSelection())
-                self.assertEqual(visited, ["All entities", "Scenes", "Scripts", "All entities"])
+                frame.typeahead_text = ""
+                self.assertEqual(self._type(frame, frame.views, letters, gap), expected)
         frame.Destroy()
 
-    def test_an_item_letter_after_a_short_pause_starts_a_new_name(self) -> None:
+    def test_a_name_can_be_typed_slowly_in_items(self) -> None:
         frame = MainFrame(DemoEntityController(), self.config)
         self.addCleanup(self._destroy_frame, frame)
-        frame.item_list.Set(["Alarm", "Aspen lamp", "Shed"])
-        for gap, expected in ((0.3, "Aspen lamp"), (0.6, "Shed")):
-            with self.subTest(gap=gap):
-                frame.typeahead_text = ""
-                frame.item_list.SetSelection(2)
-                frame._select_by_typeahead(frame.item_list, "a", now=1.0)
-                self.assertEqual(frame.item_list.GetStringSelection(), "Alarm")
-                frame._select_by_typeahead(frame.item_list, "s", now=1.0 + gap)
-                self.assertEqual(frame.item_list.GetStringSelection(), expected)
+        frame.item_list.Set(["Freezer", "Front door", "Oven", "Fridge", "Front light", "Shed"])
+        frame.item_list.SetSelection(3)
+        # The search carries on from the current row instead of going back to the top.
+        self.assertEqual(self._type(frame, frame.item_list, "front l", 0.8)[-1], "Front light")
+        frame.typeahead_text = ""
+        self.assertEqual(self._type(frame, frame.item_list, "fs", 1.2), ["Freezer", "Shed"])
         frame.Destroy()
 
     def test_space_does_not_run_an_action_after_a_short_pause_in_typing(self) -> None:

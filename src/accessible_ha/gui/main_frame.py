@@ -76,10 +76,10 @@ UPDATE_CHECK_INTERVALS = {
     "Daily": timedelta(days=1),
     "Weekly": timedelta(days=7),
 }
-# A letter typed after this long starts a new name instead of adding to the last one.
-TYPEAHEAD_RESET_SECONDS = 0.5
-# Space waits longer before it runs an action again, in case of a pause in typing a name.
-TYPEAHEAD_SPACE_SECONDS = 1.0
+# Letters typed within this long of each other spell out a name.
+TYPEAHEAD_RESET_SECONDS = 1.0
+# Shorter in Views, where people also press one letter after another to move about.
+VIEW_TYPEAHEAD_RESET_SECONDS = 0.3
 
 
 class MainFrame(wx.Frame):
@@ -859,7 +859,7 @@ class MainFrame(wx.Frame):
         if self.typeahead_last_at is None:
             return False
         current_time = time.monotonic() if now is None else now
-        return current_time - self.typeahead_last_at <= TYPEAHEAD_SPACE_SECONDS
+        return current_time - self.typeahead_last_at <= TYPEAHEAD_RESET_SECONDS
 
     def _handle_typeahead_key(self, event: wx.KeyEvent, target: wx.ListBox) -> bool:
         if event.ControlDown() or event.AltDown() or event.MetaDown():
@@ -876,13 +876,11 @@ class MainFrame(wx.Frame):
         self, target: wx.ListBox, character: str, now: float | None = None
     ) -> bool:
         current_time = time.monotonic() if now is None else now
-        # Views takes one letter at a time, like any short list. Items can be long, so
-        # letters typed together there spell out a name.
+        pause = VIEW_TYPEAHEAD_RESET_SECONDS if target is self.views else TYPEAHEAD_RESET_SECONDS
         if (
-            target is self.views
-            or self.typeahead_target is not target
+            self.typeahead_target is not target
             or self.typeahead_last_at is None
-            or current_time - self.typeahead_last_at > TYPEAHEAD_RESET_SECONDS
+            or current_time - self.typeahead_last_at > pause
         ):
             self.typeahead_text = ""
         self.typeahead_target = target
@@ -890,21 +888,15 @@ class MainFrame(wx.Frame):
         letter = character.casefold()
         query = f"{self.typeahead_text}{letter}"
         names = [label.casefold() for label in target.GetStrings()]
+        current = target.GetSelection()
         index = wx.NOT_FOUND
         if self.typeahead_text and self.typeahead_text != letter:
-            index = next(
-                (position for position, name in enumerate(names) if name.startswith(query)),
-                wx.NOT_FOUND,
-            )
+            # More of the same name can keep to the current row.
+            index = self._next_name(names, query, max(current, 0))
         if index == wx.NOT_FOUND:
-            # One letter moves to the next match, however long ago the last key was.
+            # A letter by itself, or one that doesn't continue the name, moves on to the next match.
             query = letter
-            matching = [position for position, name in enumerate(names) if name.startswith(query)]
-            current = target.GetSelection()
-            index = next(
-                (position for position in matching if position > current),
-                matching[0] if matching else wx.NOT_FOUND,
-            )
+            index = self._next_name(names, query, current + 1)
         if index == wx.NOT_FOUND:
             self.typeahead_text = ""
             return True
@@ -915,6 +907,14 @@ class MainFrame(wx.Frame):
         else:
             self.on_selection(None)
         return True
+
+    @staticmethod
+    def _next_name(names: list[str], prefix: str, start: int) -> int:
+        """The first name from start onwards, wrapping round, that begins with prefix."""
+        for position in (*range(start, len(names)), *range(min(start, len(names)))):
+            if names[position].startswith(prefix):
+                return position
+        return wx.NOT_FOUND
 
     def on_primary_action(self, _event: wx.CommandEvent | None) -> None:
         item = self.selected_item()
