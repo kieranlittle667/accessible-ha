@@ -50,10 +50,10 @@ class HomeAssistantWebSocketClient:
         self.connection = connection
         self._access_token = access_token
 
-    def command(self, command: dict[str, Any]) -> object:
-        return self.commands([command])[0]
+    def command(self, command: dict[str, Any], timeout: float = 30) -> object:
+        return self.commands([command], timeout)[0]
 
-    def commands(self, commands: list[dict[str, Any]]) -> list[object]:
+    def commands(self, commands: list[dict[str, Any]], timeout: float = 30) -> list[object]:
         """Execute ordered commands on one connection; never retry mutations."""
         if not commands:
             return []
@@ -71,7 +71,7 @@ class HomeAssistantWebSocketClient:
                 self.connection.websocket_url, timeout=30, redirect_limit=0, class_=_BoundedWebSocket,
                 **tls_options(self.connection),
             )
-            deadline = time.monotonic() + 30
+            deadline = time.monotonic() + timeout
             initial = self._receive(socket, deadline)
             if initial.get("type") != "auth_required":
                 raise HomeAssistantRequestError(

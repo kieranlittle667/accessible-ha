@@ -187,11 +187,43 @@ Configuration editing uses JSON rather than a visual editor. You can't add, remo
 Open Administration > Developer tools. Select a tool and choose **Open selected tool**.
 
 - **States:** filter entities and inspect their state and attributes. Setting a represented state does not necessarily operate the physical device.
-- **Actions:** choose an action and its target entity, area or device, supply required fields and optional additional JSON data. Supported responses can be displayed.
-- **Events:** choose an event from the list, or type your own in **Event type**, add any JSON data and press OK to fire it. The list shows the events something is listening for and how many listeners each has.
+- **Actions:** choose an action and its target, or enter it as YAML. See [Running an action](#running-an-action).
+- **Events:** choose an event from the list, or type your own in **Event type**, add any data as YAML or JSON and press OK to fire it. The list shows the events something is listening for and how many listeners each has.
 - **Templates:** enter a Home Assistant template, choose Render and read the result.
 
 Use a test instance for unfamiliar or potentially disruptive actions.
+
+### Running an action
+
+1. Open **Actions** and choose an action. **About this action** describes it and its fields.
+2. Choose a target entity, area or device if the action needs one.
+3. Fill in the fields you want. Anything left empty, or at **Not set**, isn't sent.
+4. Add anything else in **Additional data**, as YAML or JSON.
+5. Choose **Run**.
+
+The window stays open and says whether the action ran. If Home Assistant rejects it, you'll hear the reason. If the action returns a response, it opens as YAML.
+
+For example, to play something on a Chromecast, choose `media_player.play_media` and select the Chromecast as the target. Enter the web address in **Media content ID** and its type in **Media content type**, such as `music` or `video/mp4`.
+
+### Entering an action as YAML
+
+Check **Edit as YAML** (Alt+Y on Windows) and type or paste the action into **Action YAML**. This is the same YAML that Home Assistant's own Developer tools use:
+
+```yaml
+action: media_player.play_media
+target:
+  entity_id: media_player.living_room
+data:
+  media:
+    media_content_id: https://example.com/song.mp3
+    media_content_type: music
+```
+
+If there's a mistake in the YAML, the app says which line it's on and moves the cursor there. Enter one action at a time. An action copied from an automation works too.
+
+Anything you've already filled in is carried over when you check or clear **Edit as YAML**. Settings without a field of their own appear in **Additional data**.
+
+You can use templates in the data. They need a Home Assistant administrator account.
 
 ## Settings
 

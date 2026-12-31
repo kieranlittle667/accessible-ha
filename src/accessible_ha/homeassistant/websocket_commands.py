@@ -9,6 +9,22 @@ def get_services(message_id: int) -> dict[str, Any]:
     return {"id": message_id, "type": "get_services"}
 
 
+def call_service(
+    message_id: int, domain: str, service: str, data: dict[str, object], *, return_response: bool = False
+) -> dict[str, Any]:
+    command: dict[str, Any] = {
+        "id": message_id, "type": "call_service", "domain": domain, "service": service, "service_data": data,
+    }
+    if return_response:
+        command["return_response"] = True
+    return command
+
+
+def execute_script(message_id: int, sequence: list[dict[str, object]]) -> dict[str, Any]:
+    """Run steps as a script would, rendering any templates. Needs an administrator account."""
+    return {"id": message_id, "type": "execute_script", "sequence": sequence}
+
+
 def get_system_log(message_id: int) -> dict[str, Any]:
     return {"id": message_id, "type": "system_log/list"}
 

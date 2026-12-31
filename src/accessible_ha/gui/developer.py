@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 
 import wx
+from wx.lib.scrolledpanel import ScrolledPanel
 
+from accessible_ha.action_yaml import ActionYamlError, dump, dump_action, load, parse_action
 from accessible_ha.gui.dialogs import AccessibleDialog, show_status
 from accessible_ha.gui.lists import MENU_TYPEAHEAD_RESET_SECONDS, AfterPause, set_rows, type_to_find
-from accessible_ha.gui.network_task import run_network_task
+from accessible_ha.gui.network_task import NetworkTaskCancelled, run_network_task
 from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError, HomeAssistantRestClient
 from accessible_ha.models import Entity
 
@@ -74,49 +77,149 @@ class DeveloperToolsDialog(wx.Dialog):
         self.tools.SetFocus()
 
 
+class ActionField:
+    """One of an action's fields. Leaving it empty, or at Not set, leaves it out."""
+
+    def __init__(self, parent: wx.Window, sizer: wx.Sizer, name: str, label: str, info: dict[str, object]) -> None:
+        self.selector = info.get("selector")
+        kind, options = _selector(self.selector)
+        self.values: list[object] = []  # what each choice after Not set sends
+        self.media_type: wx.TextCtrl | None = None
+        choices: list[str] = []
+        if kind == "boolean":
+            self.values, choices = [True, False], ["Yes", "No"]
+        elif kind == "select" and not options.get("multiple") and not options.get("custom_value"):
+            for option in options.get("options") or ():
+                value = option.get("value") if isinstance(option, dict) else option
+                self.values.append(value)
+                choices.append(str(option.get("label") or value) if isinstance(option, dict) else str(option))
+        required = ", required" if info.get("required") else ""
+
+        def add(control_label: str, make: Callable[[], wx.Window]) -> wx.Window:
+            # The label has to be made first, as Windows names a control after the one before it.
+            sizer.Add(wx.StaticText(parent, label=f"{control_label}{required} ({name}):"), 0, wx.TOP, 6)
+            control = make()
+            control.SetName(f"{control_label}{required}")
+            sizer.Add(control, 0, wx.TOP | wx.EXPAND, 4)
+            return control
+
+        if self.values:
+            self.control = add(label, lambda: wx.Choice(parent, choices=["Not set", *choices]))
+            self.control.SetSelection(0)
+        elif kind == "media":
+            self.control = add(f"{label} content ID, such as a web address", lambda: wx.TextCtrl(parent))
+            self.media_type = add(f"{label} content type, such as music or video/mp4", lambda: wx.TextCtrl(parent))
+        else:
+            self.control = add(label, lambda: wx.TextCtrl(parent))
+
+    def value(self) -> object:
+        """What to send, or None to leave the field out."""
+        if self.values:
+            index = self.control.GetSelection()
+            return self.values[index - 1] if index > 0 else None
+        text = self.control.GetValue().strip()
+        if self.media_type is not None:
+            media = {"media_content_id": text, "media_content_type": self.media_type.GetValue().strip()}
+            return {key: item for key, item in media.items() if item} or None
+        return _field_value(text, self.selector) if text else None
+
+    def set_value(self, value: object) -> bool:
+        """Show a value. False, leaving the field empty, if it can't be shown exactly."""
+        if value is None:
+            return False
+        if self.values:
+            for index, choice in enumerate(self.values, 1):
+                if choice == value and type(choice) is type(value):
+                    self.control.SetSelection(index)
+                    return True
+            return False
+        if self.media_type is not None:
+            parts = value if isinstance(value, dict) else {}
+            self.control.SetValue(str(parts.get("media_content_id") or ""))
+            self.media_type.SetValue(str(parts.get("media_content_type") or ""))
+        else:
+            self.control.SetValue(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
+        if json.dumps(self.value()) == json.dumps(value):
+            return True
+        self.control.SetValue("")
+        if self.media_type is not None:
+            self.media_type.SetValue("")
+        return False
+
+
 class ActionRunnerDialog(AccessibleDialog):
     def __init__(self, parent: wx.Window, client: HomeAssistantRestClient) -> None:
-        super().__init__(parent, title="Run an Action", size=(760, 680))
+        super().__init__(parent, title="Run an Action", size=(760, 710))
         self.client = client
         self.actions: list[tuple[str, str, dict[str, object]]] = []
         self.entities: list[Entity] = []
         self.areas: list[tuple[str, str]] = []
         self.devices: list[tuple[str, str]] = []
+        self.texts: dict[str, str] = {}  # Home Assistant's names and descriptions, by translation key
         self._listed_domains: frozenset[str] | None | str = "nothing listed"  # what the targets were listed for
         self.target_choices: list[tuple[str, str]] = []  # (data key, id) matching list rows after "No target"
-        self.field_controls: dict[str, wx.TextCtrl] = {}
+        self.field_controls: dict[str, ActionField] = {}
+        outer = wx.BoxSizer(wx.VERTICAL)
+        self.yaml_mode = wx.CheckBox(self, label="Edit as &YAML")
+        outer.Add(self.yaml_mode, 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+
+        self.form = wx.Panel(self)
         sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(wx.StaticText(self, label="&Actions:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
-        self.action_list = wx.ListBox(self, style=wx.LB_SINGLE)
+        sizer.Add(wx.StaticText(self.form, label="&Actions:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        self.action_list = wx.ListBox(self.form, style=wx.LB_SINGLE)
+        self.action_list.SetMinSize((200, 110))
         self.action_list.SetName("Available actions")
         sizer.Add(self.action_list, 1, wx.ALL | wx.EXPAND, 10)
-        sizer.Add(wx.StaticText(self, label="&Target:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        sizer.Add(wx.StaticText(self.form, label="A&bout this action:"), 0, wx.LEFT | wx.RIGHT, 10)
+        self.about = wx.TextCtrl(self.form, style=wx.TE_MULTILINE | wx.TE_READONLY, size=(-1, 60))
+        self.about.SetName("About this action")
+        sizer.Add(self.about, 0, wx.ALL | wx.EXPAND, 10)
+        sizer.Add(wx.StaticText(self.form, label="&Target:"), 0, wx.LEFT | wx.RIGHT, 10)
         # A minimum width too, or every layout measures the text of every target.
-        self.target_list = wx.ListBox(self, style=wx.LB_SINGLE, size=(200, 110))
-        self.target_list.SetMinSize((200, 110))
+        self.target_list = wx.ListBox(self.form, style=wx.LB_SINGLE, size=(200, 90))
+        self.target_list.SetMinSize((200, 90))
         self.target_list.SetName("Action target")
         sizer.Add(self.target_list, 0, wx.ALL | wx.EXPAND, 10)
-        self.fields_panel = wx.Panel(self)
+        # Some actions have more fields than fit. It scrolls to the one with the focus.
+        self.fields_panel = ScrolledPanel(self.form, size=(-1, 110))
+        self.fields_panel.SetMinSize((-1, 110))
         self.fields_sizer = wx.BoxSizer(wx.VERTICAL)
         self.fields_panel.SetSizer(self.fields_sizer)
-        sizer.Add(self.fields_panel, 0, wx.LEFT | wx.RIGHT | wx.EXPAND, 10)
+        sizer.Add(self.fields_panel, 1, wx.LEFT | wx.RIGHT | wx.EXPAND, 10)
         sizer.Add(
-            wx.StaticText(self, label="Additional &data (optional):"),
+            wx.StaticText(self.form, label="Additional &data, YAML or JSON (optional):"),
             0,
             wx.LEFT | wx.RIGHT | wx.TOP,
             10,
         )
-        self.data = wx.TextCtrl(self, value="{}", style=wx.TE_MULTILINE, size=(-1, 90))
-        self.data.SetName("Additional action data")
+        self.data = _code_box(self.form, "{}", size=(-1, 60))
+        self.data.SetName("Additional action data, YAML or JSON")
         sizer.Add(self.data, 0, wx.ALL | wx.EXPAND, 10)
+        self.form.SetSizer(sizer)
+        outer.Add(self.form, 1, wx.EXPAND)
+
+        self.yaml_panel = wx.Panel(self)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(wx.StaticText(self.yaml_panel, label="Action YA&ML:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        self.yaml = _code_box(self.yaml_panel)
+        self.yaml.SetName("Action YAML")
+        sizer.Add(self.yaml, 1, wx.ALL | wx.EXPAND, 10)
+        self.yaml_panel.SetSizer(sizer)
+        self.yaml_panel.Hide()
+        outer.Add(self.yaml_panel, 1, wx.EXPAND)
+
         self.status = wx.StaticText(self, label="")
-        sizer.Add(self.status, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM | wx.EXPAND, 10)
-        self.finish_layout(sizer, self.action_list)
+        outer.Add(self.status, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM | wx.EXPAND, 10)
+        self.finish_layout(outer, self.action_list)
+        # The window stays open after running, to hear how it went and change something.
+        self.FindWindow(wx.ID_OK).SetLabel("&Run")
+        self.FindWindow(wx.ID_CANCEL).SetLabel("&Close")
         self.action_pause = AfterPause(self, lambda: self.on_action_change(None))
         self.action_list.Bind(wx.EVT_LISTBOX, lambda _event: self.action_pause.request())
         self.action_list.Bind(wx.EVT_KILL_FOCUS, self.on_leave_actions)
         type_to_find(self.action_list)
         type_to_find(self.target_list)
+        self.yaml_mode.Bind(wx.EVT_CHECKBOX, self.on_yaml_mode)
         self.Bind(wx.EVT_BUTTON, self.on_run, id=wx.ID_OK)
         self.load_actions()
 
@@ -126,14 +229,19 @@ class ActionRunnerDialog(AccessibleDialog):
                 self, lambda: (self.client.action_descriptions(), self.client.states()),
                 "Loading actions and targets...",
             )
-            self.areas, self.devices = [], []
+            self.areas, self.devices, self.texts = [], [], {}
             try:
-                registries = run_network_task(
-                    self, self.client.target_registries, "Loading areas and devices...")
+                registries, texts = run_network_task(
+                    self, lambda: (
+                        _or_none(self.client.target_registries),
+                        _or_none(lambda: self.client.translations("services", sorted(descriptions))),
+                    ), "Loading areas, devices and descriptions...")
                 if isinstance(registries, tuple) and len(registries) == 2:
                     self.areas, self.devices = registries
+                if isinstance(texts, dict):
+                    self.texts = texts
             except HomeAssistantRequestError:
-                pass  # Registry access can be restricted; entity targets still work.
+                pass  # Cancelled. Entity targets still work.
         except HomeAssistantRequestError as error:
             show_status(self.status, str(error))
             return
@@ -164,32 +272,30 @@ class ActionRunnerDialog(AccessibleDialog):
         selected = self.selected_action()
         if selected is None:
             return
-        domain, _action, details = selected
+        domain, action, details = selected
         self._list_targets(_target_domains(details))
         for child in self.fields_panel.GetChildren():
             child.Destroy()
         self.fields_sizer.Clear()
         self.field_controls = {}
+
+        def text(info: dict[str, object], key: str, kind: str) -> str:
+            found = info.get(kind) or self.texts.get(f"component.{domain}.services.{action}{key}.{kind}")
+            return " ".join(found.split()) if isinstance(found, str) else ""
+
+        about = [text(details, "", "name"), text(details, "", "description")]
         for field_name, info in _action_fields(details.get("fields")):
-            label = str(info.get("name") or field_name.replace("_", " ").title())
-            if info.get("required"):
-                label += ", required"
-            self.fields_sizer.Add(
-                wx.StaticText(self.fields_panel, label=f"{label} ({field_name}):"),
-                0,
-                wx.TOP,
-                6,
-            )
-            control = wx.TextCtrl(self.fields_panel)
-            control.SetName(label)
-            control.selector = info.get("selector")
-            description = info.get("description")
-            if isinstance(description, str) and description.strip():
-                control.SetToolTip(description.strip())
-            self.fields_sizer.Add(control, 0, wx.TOP | wx.EXPAND, 4)
-            self.field_controls[field_name] = control
-        self.fields_panel.Layout()
-        self.Layout()
+            key = f".fields.{field_name}"
+            label = text(info, key, "name") or field_name.replace("_", " ").title()
+            self.field_controls[field_name] = ActionField(
+                self.fields_panel, self.fields_sizer, field_name, label, info)
+            description = text(info, key, "description")
+            if description:
+                about.append(f"{label}: {description}")
+        self.about.SetValue("\n".join(line for line in about if line) or "Home Assistant has no description.")
+        self.fields_panel.Show(bool(self.field_controls))  # empty, Tab could still stop on it
+        self.form.Layout()
+        self.fields_panel.SetupScrolling(scroll_x=False)
 
     def _list_targets(self, domains: set[str] | None) -> None:
         listed_for = None if domains is None else frozenset(domains)
@@ -211,50 +317,116 @@ class ActionRunnerDialog(AccessibleDialog):
             self.target_choices += [("device_id", device_id) for device_id, _name in self.devices]
         set_rows(self.target_list, labels, 0)
 
-    def on_run(self, _event: wx.CommandEvent) -> None:
+    def _from_form(self) -> tuple[str, str, dict[str, object], dict[str, object]] | None:
+        """The (domain, action, target, data) filled in, or None after saying what's wrong."""
         self.action_pause.finish()
         selected = self.selected_action()
         if selected is None:
             show_status(self.status, "Choose an action.")
             self.action_list.SetFocus()
-            return
-        domain, action, details = selected
-        data = _json_object(self.data, self.status)
+            return None
+        data = _data_object(self.data, self.status)
         if data is None:
-            return
+            return None
+        target: dict[str, object] = {}
         target_index = self.target_list.GetSelection()
         if 0 < target_index <= len(self.target_choices):
             key, identifier = self.target_choices[target_index - 1]
-            data[key] = identifier
-        for name, control in self.field_controls.items():
-            value = control.GetValue().strip()
-            if value:
-                data[name] = _field_value(value, getattr(control, "selector", None))
+            target[key] = identifier
+        for name, field in self.field_controls.items():
+            value = field.value()
+            if value is not None:
+                data[name] = value
+        return selected[0], selected[1], target, data
+
+    def _from_yaml(self) -> tuple[str, str, dict[str, object], dict[str, object]] | None:
         try:
-            response_spec = details.get("response")
-            if isinstance(response_spec, dict):
-                result = run_network_task(self, lambda: self.client.call_developer_action(
-                    domain, action, data, return_response=True), "Running action...")
-                dialog = wx.Dialog(self, title="Action response", size=(700, 500))
-                sizer = wx.BoxSizer(wx.VERTICAL)
-                output = wx.TextCtrl(dialog, value=json.dumps(result, indent=2, ensure_ascii=False),
-                                     style=wx.TE_MULTILINE | wx.TE_READONLY)
-                output.SetName("Action response")
-                sizer.Add(output, 1, wx.ALL | wx.EXPAND, 10)
-                sizer.Add(dialog.CreateStdDialogButtonSizer(wx.OK), 0, wx.ALL | wx.ALIGN_RIGHT, 10)
-                dialog.SetSizer(sizer)
-                output.SetFocus()
-                try:
-                    dialog.ShowModal()
-                finally:
-                    dialog.Destroy()
-            else:
-                run_network_task(self, lambda: self.client.call_developer_action(domain, action, data),
-                                 "Running action...")
-        except HomeAssistantRequestError as error:
-            show_status(self.status, str(error))
+            return parse_action(self.yaml.GetValue())
+        except ActionYamlError as error:
+            _show_yaml_error(self.yaml, self.status, error)
+            return None
+
+    def on_yaml_mode(self, _event: wx.CommandEvent) -> None:
+        """Carry what's been entered over to the other way of editing it."""
+        self.status.SetLabel("")
+        use_yaml = self.yaml_mode.GetValue()
+        if use_yaml:
+            entered = self._from_form()
+            if entered is None:
+                self.yaml_mode.SetValue(False)
+                return
+            domain, action, target, data = entered
+            # Nothing chosen yet, so leave the box empty to paste into.
+            untouched = self.action_list.GetSelection() == 0 and not target and not data
+            self.yaml.SetValue("" if untouched else dump_action(f"{domain}.{action}", target, data))
+        elif self.yaml.GetValue().strip():
+            entered = self._from_yaml()
+            if entered is None or not self._fill_form(*entered):
+                self.yaml_mode.SetValue(True)
+                return
+        self.form.Show(not use_yaml)
+        self.yaml_panel.Show(use_yaml)
+        self.Layout()
+
+    def _fill_form(self, domain: str, action: str, target: dict[str, object], data: dict[str, object]) -> bool:
+        index = self.action_list.FindString(f"{domain}.{action}")
+        if index == wx.NOT_FOUND:
+            show_status(self.status, f"{domain}.{action} isn't in the list of actions, so it can only be edited as YAML.")
+            return False
+        self.action_list.SetSelection(index)
+        self.on_action_change(None)
+        remaining = {**data, **target}
+        for row, (key, identifier) in enumerate(self.target_choices, 1):
+            if len(target) == 1 and target.get(key) in (identifier, [identifier]):
+                self.target_list.SetSelection(row)
+                del remaining[key]
+                break
+        for name, field in self.field_controls.items():
+            if name in remaining and field.set_value(remaining[name]):
+                del remaining[name]
+        self.data.SetValue(dump(remaining) if remaining else "{}")  # whatever has no control of its own
+        return True
+
+    def on_run(self, _event: wx.CommandEvent) -> None:
+        entered = self._from_yaml() if self.yaml_mode.GetValue() else self._from_form()
+        if entered is None:
             return
-        self.EndModal(wx.ID_OK)
+        domain, action, target, data = entered
+        details = next((entry[2] for entry in self.actions if entry[:2] == (domain, action)), {})
+        payload = {**data, **target}
+        name = f"{domain}.{action}"
+        self.status.SetLabel("")
+        try:
+            if not isinstance(details.get("response"), dict):
+                run_network_task(self, lambda: self.client.call_developer_action(domain, action, payload),
+                                 "Running action...")
+                show_status(self.status, f"{name} ran.")
+                return
+            result = run_network_task(self, lambda: self.client.call_developer_action(
+                domain, action, payload, return_response=True), "Running action...")
+        except NetworkTaskCancelled as error:
+            show_status(self.status, str(error))  # it may still have run
+            return
+        except HomeAssistantRequestError as error:
+            show_status(self.status, f"{name} failed: {error}")
+            return
+        self.status.SetLabel(f"{name} ran.")
+        self._show_response(result)
+
+    def _show_response(self, result: object) -> None:
+        dialog = wx.Dialog(self, title="Action response", size=(700, 500))
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        output = wx.TextCtrl(dialog, value=dump(result) if result else "The action ran, but sent no response.",
+                             style=wx.TE_MULTILINE | wx.TE_READONLY)
+        output.SetName("Action response")
+        sizer.Add(output, 1, wx.ALL | wx.EXPAND, 10)
+        sizer.Add(dialog.CreateStdDialogButtonSizer(wx.OK), 0, wx.ALL | wx.ALIGN_RIGHT, 10)
+        dialog.SetSizer(sizer)
+        output.SetFocus()
+        try:
+            dialog.ShowModal()
+        finally:
+            dialog.Destroy()
 
 
 class StatesDialog(wx.Dialog):
@@ -383,11 +555,9 @@ class RepresentedStateEditorDialog(AccessibleDialog):
         self.state = wx.TextCtrl(self, value=entity.state)
         self.state.SetName("New represented state")
         sizer.Add(self.state, 0, wx.ALL | wx.EXPAND, 10)
-        sizer.Add(wx.StaticText(self, label="&Attributes JSON:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
-        self.attributes = wx.TextCtrl(
-            self, value=json.dumps(entity.attributes, indent=2, sort_keys=True), style=wx.TE_MULTILINE
-        )
-        self.attributes.SetName("Represented state attributes JSON")
+        sizer.Add(wx.StaticText(self, label="&Attributes, YAML or JSON:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        self.attributes = _code_box(self, json.dumps(entity.attributes, indent=2, sort_keys=True))
+        self.attributes.SetName("Represented state attributes, YAML or JSON")
         sizer.Add(self.attributes, 1, wx.ALL | wx.EXPAND, 10)
         self.status = wx.StaticText(self, label="")
         sizer.Add(self.status, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM | wx.EXPAND, 10)
@@ -399,7 +569,7 @@ class RepresentedStateEditorDialog(AccessibleDialog):
             show_status(self.status, "Enter a state value.")
             self.state.SetFocus()
             return
-        attributes = _json_object(self.attributes, self.status)
+        attributes = _data_object(self.attributes, self.status)
         if attributes is None:
             return
         try:
@@ -426,9 +596,9 @@ class EventRunnerDialog(AccessibleDialog):
         self.event_type = wx.TextCtrl(self)
         self.event_type.SetName("Event type")
         sizer.Add(self.event_type, 0, wx.ALL | wx.EXPAND, 10)
-        sizer.Add(wx.StaticText(self, label="Event &data JSON:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
-        self.data = wx.TextCtrl(self, value="{}", style=wx.TE_MULTILINE)
-        self.data.SetName("Event data JSON")
+        sizer.Add(wx.StaticText(self, label="Event &data, YAML or JSON:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        self.data = _code_box(self, "{}")
+        self.data.SetName("Event data, YAML or JSON")
         sizer.Add(self.data, 1, wx.ALL | wx.EXPAND, 10)
         self.status = wx.StaticText(self, label="")
         sizer.Add(self.status, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM | wx.EXPAND, 10)
@@ -466,7 +636,7 @@ class EventRunnerDialog(AccessibleDialog):
             show_status(self.status, "Enter an event type.")
             self.event_type.SetFocus()
             return
-        data = _json_object(self.data, self.status)
+        data = _data_object(self.data, self.status)
         if data is None:
             return
         try:
@@ -477,18 +647,45 @@ class EventRunnerDialog(AccessibleDialog):
         self.EndModal(wx.ID_OK)
 
 
-def _json_object(control: wx.TextCtrl, status: wx.StaticText) -> dict[str, object] | None:
+def _code_box(parent: wx.Window, value: str = "", size: tuple[int, int] = (-1, -1)) -> wx.TextCtrl:
+    box = wx.TextCtrl(parent, value=value, style=wx.TE_MULTILINE, size=size)
+    if wx.Platform == "__WXMAC__" and hasattr(box, "OSXDisableAllSmartSubstitutions"):
+        box.OSXDisableAllSmartSubstitutions()  # curly quotes would break it
+    return box
+
+
+def _show_yaml_error(control: wx.TextCtrl, status: wx.StaticText, error: ActionYamlError) -> None:
+    show_status(status, str(error))
+    if error.line is not None:
+        control.SetInsertionPoint(max(control.XYToPosition(0, error.line), 0))
+    control.SetFocus()
+
+
+def _data_object(control: wx.TextCtrl, status: wx.StaticText) -> dict[str, object] | None:
     try:
-        value = json.loads(control.GetValue())
-    except json.JSONDecodeError as error:
-        show_status(status, f"JSON is invalid: {error.msg}.")
-        control.SetFocus()
-        return None
-    if not isinstance(value, dict):
-        show_status(status, "JSON data must be an object.")
-        control.SetFocus()
+        value = load(control.GetValue())
+        if value is None:
+            return {}  # left empty
+        if not isinstance(value, dict):
+            raise ActionYamlError("The data must be names and values, such as brightness: 50.")
+    except ActionYamlError as error:
+        _show_yaml_error(control, status, error)
         return None
     return value
+
+
+def _or_none(operation: Callable[[], object]) -> object:
+    """For extras that can be restricted or missing, and that the tool works without."""
+    try:
+        return operation()
+    except HomeAssistantRequestError:
+        return None
+
+
+def _selector(selector: object) -> tuple[str | None, dict[str, object]]:
+    """The kind of value a field takes, and that kind's options."""
+    kind, options = next(iter(selector.items()), (None, None)) if isinstance(selector, dict) else (None, None)
+    return kind, options if isinstance(options, dict) else {}
 
 
 def _target_domains(details: dict[str, object]) -> set[str] | None:
@@ -528,7 +725,9 @@ def _field_value(value: str, selector: object = None) -> object:
     true must stay a string; only number, boolean and structured selectors are
     converted. Without a selector, JSON is tried and plain text is the fallback.
     """
-    kind = next(iter(selector), None) if isinstance(selector, dict) else None
+    kind, options = _selector(selector)
+    if kind == "select" and options.get("multiple"):
+        kind = None  # takes a list
     if kind in {"text", "entity", "device", "area", "select", "time", "date", "datetime",
                 "icon", "color_temp", "template", "state", "theme", "language"}:
         return value

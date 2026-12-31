@@ -187,9 +187,13 @@ def test_websocket_batch_authenticates_once(client):
 
 
 def test_response_services_request_response_data(client):
-    with patch.object(client, "_request", return_value={"service_response": {}}) as request:
-        client.call_developer_action("weather", "get_forecasts", {"type": "daily"}, return_response=True)
-    request.assert_called_once_with("POST", "/api/services/weather/get_forecasts?return_response", {"type": "daily"})
+    with patch.object(client, "websocket_command", return_value={"context": {}, "response": {"a": 1}}) as command:
+        assert client.call_developer_action(
+            "weather", "get_forecasts", {"type": "daily"}, return_response=True) == {"a": 1}
+    assert command.call_args.args[0] == {
+        "id": 1, "type": "call_service", "domain": "weather", "service": "get_forecasts",
+        "service_data": {"type": "daily"}, "return_response": True,
+    }
 
 
 def test_admin_information_logs_and_stale_entities_are_read_only():

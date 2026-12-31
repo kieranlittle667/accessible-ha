@@ -18,7 +18,9 @@ another address or an unencrypted endpoint. Enter the direct HA base address.
 | Entity control | `POST /api/services/{domain}/{service}` | Uses the actual number/select/button domain and supported cover commands |
 | Activity | `GET /api/logbook[/timestamp]` | Polled every ten seconds while Logbook is open; newest-first incremental cache capped at 2,000 entries |
 | Action descriptions | `get_services` | Native action/target/field selection |
-| Action response data | Service POST with `?return_response` | Requested when service metadata advertises response support; selectable JSON result |
+| Developer actions | `call_service`, or `execute_script` if the data has a template | WebSocket, because REST doesn't say why it rejected an action; two-minute deadline; `execute_script` needs an administrator account |
+| Action names and descriptions | `frontend/get_translations` (`services`) | Labels for an action and its fields; optional |
+| Action response data | `return_response`, or a script's response variable | Requested when service metadata advertises response support; shown as YAML |
 | Event list | `GET /api/events` | Event types with listeners, shown in the Events tool |
 | States and events | `POST /api/states/{entity_id}`, `POST /api/events/{event_type}` | Explicit developer operations |
 | Dashboards | `lovelace/dashboards/list`, `lovelace/config`, `lovelace/config/save` | Adds implicit Overview when missing; YAML entries read-only |
@@ -43,7 +45,8 @@ another address or an unencrypted endpoint. Enter the direct HA base address.
 ## Error handling and refresh
 
 WebSocket commands require positive, increasing IDs. The client matches both
-the response ID and result type, uses a 30-second response deadline per batch,
+the response ID and result type, uses a 30-second response deadline per batch
+(two minutes for developer actions),
 and closes the connection after completion or failure. REST requests have a
 30-second socket timeout. Invalid payloads, rejected tokens, closed connections,
 timeouts and transport errors produce messages usable by the native interface.
@@ -76,8 +79,8 @@ may lag area changes by up to a minute while entity views are active.
   Automations and scripts are created and edited as JSON, with no guided editor.
   Demo operations only modify sample data.
 - Area and device targets are available in Developer Tools; other screens
-  act on one entity. Custom selectors use text fields rather than
-  integration-specific native controls.
+  act on one entity. Yes/no, single choice and media selectors have native
+  controls. Other selectors use text fields.
 - A network timeout can occur after HA accepted an action. Check its state before
   repeating a command.
 
