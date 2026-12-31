@@ -29,6 +29,7 @@ dependencies = [
     "keyring>=25.7.0",
     "pyobjc-framework-Cocoa>=12.2.2; sys_platform == 'darwin'",
     "prismatoid>=0.18.2",
+    "PyYAML>=6.0.5",
     "websocket-client>=1.9.2",
     "wxPython>=4.3.1",
 ]

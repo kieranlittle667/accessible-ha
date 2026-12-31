@@ -91,18 +91,19 @@ class RestClientTests(unittest.TestCase):
 
     def test_developer_action_calls_arbitrary_service_with_json_data(self) -> None:
         client = HomeAssistantRestClient(ConnectionSettings.create("https://ha.example"), "token")
-        with patch.object(client, "_request", return_value=[]) as request:
+        with patch.object(client, "websocket_command", return_value={"context": {}}) as command:
             client.call_developer_action("light", "turn_on", {"entity_id": "light.hall"})
-        request.assert_called_once_with(
-            "POST", "/api/services/light/turn_on", {"entity_id": "light.hall"}
-        )
+        self.assertEqual(command.call_args.args[0], {
+            "id": 1, "type": "call_service", "domain": "light", "service": "turn_on",
+            "service_data": {"entity_id": "light.hall"},
+        })
 
     def test_dynamic_route_segments_cannot_change_the_api_path(self) -> None:
         client = HomeAssistantRestClient(
             ConnectionSettings.create("https://ha.example"), "token"
         )
         with patch.object(client, "_request", return_value={}) as request:
-            client.call_developer_action("light/admin", "turn/on", {})
+            client.call_service("light/admin", "turn/on", "light.hall")
             client.fire_event("test/event", {})
             client.ui_configuration("automation/admin", "entry/id")
         self.assertEqual(

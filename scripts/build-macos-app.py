@@ -85,6 +85,7 @@ def main() -> None:
         "--copy-metadata", "wxPython",
         "--copy-metadata", "certifi",
         "--copy-metadata", "websocket-client",
+        "--copy-metadata", "PyYAML",
         "--copy-metadata", "cffi",
         "--copy-metadata", "cryptography",
         "--recursive-copy-metadata", "keyring",
@@ -114,7 +115,7 @@ def main() -> None:
 
 # The other bundled libraries already ship universal binaries. Never modify the
 # installed packages. Build from private copies of the native dependencies.
-PACKAGES = ("wxPython", "cryptography", "prismatoid", "cffi")
+PACKAGES = ("wxPython", "cryptography", "prismatoid", "cffi", "PyYAML")
 
 
 def universal_packages() -> tuple[str, ...]:

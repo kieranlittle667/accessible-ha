@@ -81,6 +81,7 @@ def main() -> None:
         "--copy-metadata", "wxPython",
         "--copy-metadata", "certifi",
         "--copy-metadata", "websocket-client",
+        "--copy-metadata", "PyYAML",
         "--copy-metadata", "cffi",
         "--copy-metadata", "cryptography",
         "--recursive-copy-metadata", "keyring",

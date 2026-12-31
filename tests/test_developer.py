@@ -35,7 +35,7 @@ class DeveloperToolsTests(unittest.TestCase):
         self.assertEqual(dialog.action_list.GetString(0), "media_player.play_media")
         self.assertIn("Lounge speaker", dialog.target_list.GetString(1))
         dialog.target_list.SetSelection(1)
-        dialog.field_controls["media_content_type"].SetValue("music")
+        dialog.field_controls["media_content_type"].control.SetValue("music")
         with patch.object(dialog, "EndModal") as end_modal:
             dialog.on_run(None)
         client.call_developer_action.assert_called_once_with(
@@ -43,7 +43,8 @@ class DeveloperToolsTests(unittest.TestCase):
             "play_media",
             {"entity_id": "media_player.lounge", "media_content_type": "music"},
         )
-        end_modal.assert_called_once_with(wx.ID_OK)
+        end_modal.assert_not_called()
+        self.assertEqual(dialog.status.GetLabel(), "media_player.play_media ran.")
         dialog.Destroy()
         parent.Destroy()
 
@@ -147,11 +148,12 @@ class DeveloperToolsTests(unittest.TestCase):
         client = Mock()
         client.event_types.return_value = []
         dialog = EventRunnerDialog(parent, client)
+        message = "The data must be names and values, such as brightness: 50."
         dialog.data.SetValue("[1]")
         dialog.event_type.SetValue("desktop_test")
         dialog.on_fire(None)
-        self.assertEqual(dialog.status.GetLabel(), "JSON data must be an object.")
-        parent.announce_after_focus.assert_called_once_with("JSON data must be an object.")
+        self.assertEqual(dialog.status.GetLabel(), message)
+        parent.announce_after_focus.assert_called_once_with(message)
         client.fire_event.assert_not_called()
         dialog.Destroy()
         parent.Destroy()

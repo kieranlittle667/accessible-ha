@@ -20,6 +20,9 @@ third-party licence texts in the frozen application.
   under the wxWindows Library Licence.
 - [websocket-client](https://github.com/websocket-client/websocket-client)
   provides WebSocket transport and is licensed under Apache License 2.0.
+- [PyYAML](https://pyyaml.org/) reads and writes YAML in Developer tools. It is
+  licensed under the MIT License. Its binary wheels include LibYAML, which is
+  also under the MIT License.
 - [keyring](https://github.com/jaraco/keyring) provides operating-system vault
   integration and is licensed under the MIT License.
 - [certifi](https://github.com/certifi/python-certifi) supplies the trusted

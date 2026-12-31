@@ -59,6 +59,7 @@ def main() -> None:
         "prism",
         "--copy-metadata", "wxPython",
         "--copy-metadata", "websocket-client",
+        "--copy-metadata", "PyYAML",
         "--copy-metadata", "cffi",
         "--copy-metadata", "cryptography",
         "--recursive-copy-metadata", "keyring",

@@ -14,7 +14,7 @@ from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_ope
 from accessible_ha.homeassistant.connection import ConnectionSettings
 from accessible_ha.models import ActivityEntry, Entity
 from accessible_ha.homeassistant.websocket_commands import (
-    get_services, get_system_log, get_translations, process_conversation,
+    call_service, execute_script, get_services, get_system_log, get_translations, process_conversation,
 )
 
 
@@ -34,6 +34,7 @@ urlopen = build_opener(_NoAuthenticatedRedirects()).open
 
 REQUEST_DEADLINE_SECONDS = 60
 RELOAD_TIMEOUT_SECONDS = 120
+ACTION_TIMEOUT_SECONDS = 120
 _CHUNK = 64 * 1024
 
 
@@ -278,12 +279,24 @@ class HomeAssistantRestClient:
         self, domain: str, action: str, data: dict[str, object] | None = None,
         *, return_response: bool = False,
     ) -> object:
-        return self._request(
-            "POST",
-            f"/api/services/{quote(domain, safe='')}/{quote(action, safe='')}"
-            + ("?return_response" if return_response else ""),
-            data or {},
-        )
+        """Run any action, and return its response if one was asked for.
+
+        This uses the WebSocket API because REST answers a mistake in the data
+        with a bare "400: Bad Request", where this says what was wrong.
+        """
+        data = data or {}
+        if has_template(data):
+            # Only a script renders templates, which is also how Home Assistant's own page does it.
+            step: dict[str, object] = {"action": f"{domain}.{action}", "data": data}
+            sequence = [step]
+            if return_response:
+                step["response_variable"] = "action_response"
+                sequence.append({"stop": "Done", "response_variable": "action_response"})
+            command = execute_script(1, sequence)
+        else:
+            command = call_service(1, domain, action, data, return_response=return_response)
+        result = self.websocket_command(command, ACTION_TIMEOUT_SECONDS)
+        return result.get("response") if return_response and isinstance(result, dict) else None
 
     def event_types(self) -> list[tuple[str, int]]:
         """Event types something is listening for, with each one's listener count."""
@@ -353,8 +366,8 @@ class HomeAssistantRestClient:
         opener = build_opener(_NoAuthenticatedRedirects(), HTTPSHandler(context=context))
         return opener.open(request, timeout=timeout)
 
-    def websocket_command(self, command: dict[str, object]) -> object:
-        return self._over_websocket(lambda socket: socket.command(command))
+    def websocket_command(self, command: dict[str, object], timeout: float = 30) -> object:
+        return self._over_websocket(lambda socket: socket.command(command, timeout))
 
     def translations(self, category: str, integrations: list[str]) -> dict[str, str]:
         """Home Assistant's English texts of one kind, such as repair issues, by key."""
@@ -483,6 +496,14 @@ class HomeAssistantRestClient:
         if self._access_token:
             message = message.replace(self._access_token, "[redacted]")
         return message
+
+
+def has_template(value: object) -> bool:
+    if isinstance(value, dict):
+        return any(has_template(item) for item in value.values())
+    if isinstance(value, list):
+        return any(has_template(item) for item in value)
+    return isinstance(value, str) and ("{{" in value or "{%" in value)
 
 
 def entity_from_state(item: object) -> Entity | None:

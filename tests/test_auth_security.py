@@ -148,7 +148,7 @@ def test_websocket_commands_renew_an_expired_sign_in() -> None:
     client = HomeAssistantRestClient(ConnectionSettings.create("https://ha.example"), "old", lambda: "new")
     used = []
 
-    def command(socket, _command):
+    def command(socket, _command, timeout):
         used.append(socket._access_token)
         if socket._access_token == "old":
             raise WebSocketTokenRejected("expired")
