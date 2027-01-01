@@ -8,7 +8,7 @@ import re
 from typing import TYPE_CHECKING
 
 from accessible_ha.homeassistant.rest_client import HomeAssistantRequestError
-from accessible_ha.homeassistant.websocket_commands import list_config_entries, list_repairs
+from accessible_ha.homeassistant.websocket_commands import ignore_repair, list_config_entries, list_repairs
 from accessible_ha.models import Entity
 
 if TYPE_CHECKING:
@@ -129,6 +129,21 @@ class SummaryRow:
     details: str
     section: str  # an Administration category, or "Updates"
     item_id: str
+    repair: Repair | None = None
+
+
+def set_repair_ignored(client, issue: dict[str, object], ignore: bool) -> None:
+    client.websocket_command(ignore_repair(1, _text(issue, "domain"), _text(issue, "issue_id"), ignore))
+
+
+def repair_link(issue: dict[str, object], base_url: str) -> str:
+    """Where a repair says to read more, which can be a page in Home Assistant itself."""
+    link = _text(issue, "learn_more_url")
+    if link.startswith("homeassistant://"):
+        link = "/" + link.removeprefix("homeassistant://")
+    if link.startswith("/"):
+        return base_url.rstrip("/") + link
+    return link if link.startswith(("https://", "http://")) else ""
 
 
 def load_repairs(client) -> list[Repair]:
@@ -138,7 +153,7 @@ def load_repairs(client) -> list[Repair]:
     if not isinstance(issues, list):
         raise HomeAssistantRequestError("Home Assistant returned an invalid repairs list.")
     issues = [issue for issue in issues if isinstance(issue, dict)]
-    texts = _translations(client, "issues", (_text(issue, "domain") for issue in issues))
+    texts = translations(client, "issues", (_text(issue, "domain") for issue in issues))
     names = integration_names(client, (_integration(issue) for issue in issues))
     repairs = [_repair(issue, texts, names) for issue in issues]
     return sorted(repairs, key=lambda repair: (
@@ -157,7 +172,7 @@ def _repair(issue: dict[str, object], texts: dict[str, str], names: dict[str, st
 
     def text(*names_to_try: str) -> str:
         found = next((texts[name] for name in names_to_try if texts.get(name)), "")
-        return _readable(found, placeholders if isinstance(placeholders, dict) else {})
+        return readable(found, placeholders if isinstance(placeholders, dict) else {})
 
     title = text(f"{prefix}.title") or f"{domain}: {key.replace('_', ' ')}"
     # A repair with a fix keeps its description in the first step of the fix.
@@ -172,8 +187,7 @@ def _repair(issue: dict[str, object], texts: dict[str, str], names: dict[str, st
         lines.append("Ignored")
     if description:
         lines += ["", description, ""]
-    if issue.get("is_fixable"):
-        lines.append("Can be fixed from Home Assistant's Repairs page")
+    lines.append("Can be fixed: choose Fix" if issue.get("is_fixable") else "Home Assistant has no automatic fix for this")
     if issue.get("breaks_in_ha_version"):
         lines.append(f"Stops working in Home Assistant {issue['breaks_in_ha_version']}")
     if issue.get("learn_more_url"):
@@ -211,7 +225,7 @@ def integration_problems(client) -> list[IntegrationProblem]:
         and not entry.get("disabled_by") and entry.get("source") != "ignore"
     ]
     names = integration_names(client, (_text(entry, "domain") for entry in entries))
-    texts = _translations(client, "exceptions", (
+    texts = translations(client, "exceptions", (
         _reason_domain(entry) for entry in entries if _text(entry, "error_reason_translation_key")))
     problems = []
     for entry in entries:
@@ -219,7 +233,7 @@ def integration_problems(client) -> list[IntegrationProblem]:
         integration = names.get(domain, domain or "Unknown integration")
         key = f"component.{_reason_domain(entry)}.exceptions.{_text(entry, 'error_reason_translation_key')}.message"
         placeholders = entry.get("error_reason_translation_placeholders")
-        reason = _readable(texts.get(key) or _text(entry, "reason"),
+        reason = readable(texts.get(key) or _text(entry, "reason"),
                            placeholders if isinstance(placeholders, dict) else {})
         problems.append(IntegrationProblem(
             _text(entry, "entry_id"), _text(entry, "title") or integration, integration, _text(entry, "state"), reason))
@@ -258,7 +272,8 @@ def startup_summary(controller: LiveEntityController, wanted: set[str]) -> tuple
     if "repairs" in wanted:
         try:
             rows += [
-                SummaryRow(f"{repair.title}, repair, {repair.severity}", repair.details, "Repairs", repair.item_id)
+                SummaryRow(f"{repair.title}, repair, {repair.severity}", repair.details, "Repairs", repair.item_id,
+                           repair)
                 for repair in load_repairs(controller.client) if not repair.ignored
             ]
         except HomeAssistantRequestError as error:
@@ -279,14 +294,14 @@ def startup_summary(controller: LiveEntityController, wanted: set[str]) -> tuple
 def integration_names(client, integrations: Iterable[str]) -> dict[str, str]:
     """What Home Assistant calls each integration, such as Philips Hue for hue."""
     wanted = {integration for integration in integrations if integration}
-    titles = _translations(client, "title", wanted)
+    titles = translations(client, "title", wanted)
     return {
         integration: titles.get(f"component.{integration}.title") or integration.replace("_", " ")
         for integration in wanted
     }
 
 
-def _translations(client, category: str, integrations: Iterable[str]) -> dict[str, str]:
+def translations(client, category: str, integrations: Iterable[str]) -> dict[str, str]:
     wanted = sorted({integration for integration in integrations if integration})
     if not wanted:
         return {}
@@ -297,7 +312,7 @@ def _translations(client, category: str, integrations: Iterable[str]) -> dict[st
     return texts if isinstance(texts, dict) else {}
 
 
-def _readable(text: str, placeholders: dict[str, object]) -> str:
+def readable(text: str, placeholders: dict[str, object]) -> str:
     """Fill in a translated text and take out the Markdown a screen reader would read aloud."""
     text = re.sub(r"\{(\w+)\}", lambda match: str(placeholders.get(match[1], match[0])), text)
     text = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", r"\1 (\2)", text)

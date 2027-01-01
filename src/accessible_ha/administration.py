@@ -17,14 +17,14 @@ from accessible_ha.homeassistant.websocket_commands import (
     list_traces,
 
     get_persistent_notifications,
-    ignore_repair,
     list_lovelace_dashboards,
     save_lovelace_configuration,
     validate_automation_parts,
     validate_config_parts,
 )
 from accessible_ha.maintenance import (
-    DEFAULT_BATTERY_LEVEL, integration_names, integration_problems, load_repairs, low_batteries, unavailable_entities,
+    DEFAULT_BATTERY_LEVEL, integration_names, integration_problems, load_repairs, low_batteries, repair_link,
+    set_repair_ignored, unavailable_entities,
 )
 from accessible_ha.models import Entity
 
@@ -223,7 +223,7 @@ class LiveAdministrationController:
                     section,
                     "Warnings and errors",
                     f"{len(entries)} entries",
-                    {},
+                    {"entries": len(entries)},
                     log or "No warnings or errors reported.",
                 )
             ]
@@ -264,11 +264,18 @@ class LiveAdministrationController:
         return sorted(items, key=lambda item: str(item.configuration.get("created_at", "")), reverse=True)
 
     def can_dismiss(self, item: AdministrationItem) -> bool:
-        return item.section == "Notifications"
+        return item.section == "Notifications" or self.is_warnings(item)
+
+    def is_warnings(self, item: AdministrationItem) -> bool:
+        """The list of warnings, which Home Assistant can only clear as a whole."""
+        return item.section == "Logs" and bool(item.configuration.get("entries"))
 
     def dismiss(self, item: AdministrationItem) -> str:
         if not self.can_dismiss(item):
             raise ValueError(f"{item.name} is not a notification.")
+        if self.is_warnings(item):
+            self.controller.client.call_developer_action("system_log", "clear")
+            return "Warnings and errors cleared."
         self.controller.client.call_developer_action(
             "persistent_notification", "dismiss", {"notification_id": item.item_id})
         return f"Notification dismissed. {item.name}."
@@ -283,6 +290,13 @@ class LiveAdministrationController:
         return item.section == "Repairs" and all(
             isinstance(item.configuration.get(key), str) for key in ("domain", "issue_id"))
 
+    def can_fix(self, item: AdministrationItem) -> bool:
+        return self.can_ignore(item) and item.configuration.get("is_fixable") is True
+
+    def has_link(self, item: AdministrationItem) -> bool:
+        return item.section == "Repairs" and bool(
+            repair_link(item.configuration, self.controller.client.connection.base_url))
+
     def is_ignored(self, item: AdministrationItem) -> bool:
         return item.section == "Repairs" and bool(item.configuration.get("ignored"))
 
@@ -290,8 +304,7 @@ class LiveAdministrationController:
         if not self.can_ignore(item):
             raise ValueError(f"{item.name} can't be ignored.")
         ignore = not self.is_ignored(item)
-        self.controller.client.websocket_command(
-            ignore_repair(1, item.configuration["domain"], item.configuration["issue_id"], ignore))
+        set_repair_ignored(self.controller.client, item.configuration, ignore)
         return f"Repair {'ignored' if ignore else 'no longer ignored'}. {item.name}."
 
     def _integration_items(self) -> list[AdministrationItem]:

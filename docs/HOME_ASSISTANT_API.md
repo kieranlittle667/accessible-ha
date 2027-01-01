@@ -33,6 +33,8 @@ another address or an unencrypted endpoint. Enter the direct HA base address.
 | Traces | `trace/list`, `trace/get` | Automation and script run traces |
 | Run / toggle / delete | `automation.trigger`, `script.turn_on`, `*.turn_on/off`, `DELETE /api/config/{kind}/config/{id}` | Lifecycle controls; deletion asks first |
 | Notifications / repairs | `persistent_notification/get`, `persistent_notification.dismiss`, `repairs/list_issues`, `repairs/ignore_issue` | Administration sections |
+| Fixing repairs | `POST /api/repairs/issues/fix`, then `GET`, `POST` or `DELETE` on `/{flow_id}` | Works through forms, menus and progress steps; steps on a website or with sections are left to Home Assistant; needs an administrator account |
+| Clearing warnings | `system_log.clear` | Empties the whole list, as Home Assistant can't remove one entry |
 | Integrations with problems | `config_entries/get`, `POST /api/config/config_entries/entry/<entry_id>/reload` | Administration section |
 | Templates | `POST /api/template` | Developer Tools template tester |
 | History | `GET /api/history/period/{timestamp}` | Per-entity recent changes |

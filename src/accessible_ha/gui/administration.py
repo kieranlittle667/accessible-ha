@@ -17,6 +17,7 @@ from accessible_ha.administration import (
     trace_label,
 )
 from accessible_ha.gui.dialogs import AccessibleDialog, show_status
+from accessible_ha.gui.repairs import fix_repair, open_repair_link
 from accessible_ha.gui.lists import (
     MENU_TYPEAHEAD_RESET_SECONDS, AfterPause, load_in_background, set_rows, type_to_find,
 )
@@ -371,6 +372,8 @@ class LiveAdministrationDialog(wx.Dialog):
         self.delete_button = wx.Button(self, label="&Delete...")
 
         self.dismiss_button = wx.Button(self, label="D&ismiss")
+        self.fix_button = wx.Button(self, label="&Fix...")
+        self.link_button = wx.Button(self, label="M&ore information")
         self.ignore_button = wx.Button(self, label="I&gnore")
         self.reload_button = wx.Button(self, label="Re&load")
         self.refresh_button = wx.Button(self, label="&Refresh")
@@ -385,6 +388,8 @@ class LiveAdministrationDialog(wx.Dialog):
             self.delete_button,
 
             self.dismiss_button,
+            self.fix_button,
+            self.link_button,
             self.ignore_button,
             self.reload_button,
             self.refresh_button,
@@ -412,6 +417,8 @@ class LiveAdministrationDialog(wx.Dialog):
         self.delete_button.Bind(wx.EVT_BUTTON, self.on_delete)
 
         self.dismiss_button.Bind(wx.EVT_BUTTON, self.on_dismiss)
+        self.fix_button.Bind(wx.EVT_BUTTON, self.on_fix)
+        self.link_button.Bind(wx.EVT_BUTTON, self.on_link)
         self.ignore_button.Bind(wx.EVT_BUTTON, self.on_ignore)
         self.reload_button.Bind(wx.EVT_BUTTON, self.on_reload)
         self.refresh_button.Bind(wx.EVT_BUTTON, self.on_refresh)
@@ -466,11 +473,16 @@ class LiveAdministrationDialog(wx.Dialog):
         self.new_button.Enable(self.selected_section() in {"Automations", "Scripts"})
 
         self.dismiss_button.Enable(bool(item and self.controller.can_dismiss(item)))
+        self.fix_button.Enable(bool(item and self.controller.can_fix(item)))
+        self.link_button.Enable(bool(item and self.controller.has_link(item)))
         self.ignore_button.Enable(bool(item and self.controller.can_ignore(item)))
-        label = "Stop i&gnoring" if item and self.controller.is_ignored(item) else "I&gnore"
-        if self.ignore_button.GetLabel() != label:
-            self.ignore_button.SetLabel(label)
-            self.Layout()
+        for button, label in (
+            (self.ignore_button, "Stop i&gnoring" if item and self.controller.is_ignored(item) else "I&gnore"),
+            (self.dismiss_button, "Clear &warnings" if item and self.controller.is_warnings(item) else "D&ismiss"),
+        ):
+            if button.GetLabel() != label:
+                button.SetLabel(label)
+                self.Layout()
         self.reload_button.Enable(bool(item and self.controller.can_reload(item)))
 
     def on_section_change(self, _event: wx.CommandEvent) -> None:
@@ -597,6 +609,19 @@ class LiveAdministrationDialog(wx.Dialog):
             self.status.SetLabel(str(error))
             self.announce(str(error))
         self.list.SetFocus()
+
+    def on_fix(self, _event: wx.CommandEvent) -> None:
+        item = self.selected_item()
+        if item is None or not self.controller.can_fix(item):
+            return
+        fixed, message = fix_repair(self, self.controller.controller.client, item.configuration, item.name)
+        self.refresh_items(None if fixed else item.item_id)
+        self._report(message)
+
+    def on_link(self, _event: wx.CommandEvent) -> None:
+        item = self.selected_item()
+        if item is not None and self.controller.has_link(item):
+            self._report(open_repair_link(self.controller.controller.client, item.configuration))
 
     def on_ignore(self, _event: wx.CommandEvent) -> None:
         item = self.selected_item()

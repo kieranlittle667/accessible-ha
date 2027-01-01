@@ -359,6 +359,26 @@ class HomeAssistantRestClient:
         )
         return isinstance(data, dict) and data.get("require_restart") is True
 
+    def start_repair_fix(self, domain: str, issue_id: str) -> dict[str, object]:
+        """Ask for the first step of a repair's fix. Steps have a type, and a flow_id to answer them with."""
+        return self._repair_fix("POST", "", {"handler": domain, "issue_id": issue_id})
+
+    def repair_fix_step(self, flow_id: str) -> dict[str, object]:
+        return self._repair_fix("GET", flow_id)
+
+    def submit_repair_fix(self, flow_id: str, answer: dict[str, object]) -> dict[str, object]:
+        return self._repair_fix("POST", flow_id, answer)
+
+    def cancel_repair_fix(self, flow_id: str) -> None:
+        self._repair_fix("DELETE", flow_id)
+
+    def _repair_fix(self, method: str, flow_id: str, payload: dict[str, object] | None = None) -> dict[str, object]:
+        path = "/api/repairs/issues/fix" + (f"/{quote(flow_id, safe='')}" if flow_id else "")
+        data = self._request(method, path, payload, timeout=RELOAD_TIMEOUT_SECONDS)
+        if not isinstance(data, dict):
+            raise HomeAssistantRequestError("Home Assistant returned an invalid repair step.")
+        return data
+
     def _open(self, request: Request, timeout: float = 30):
         context = self.connection.ssl_context()
         if context is None:
@@ -478,7 +498,7 @@ class HomeAssistantRestClient:
             ) from error
 
     def _error_reason(self, error: HTTPError) -> str:
-        """Home Assistant explains rejected requests as {"message": "..."}.
+        """Home Assistant explains rejected requests as {"message": "..."}, or {"errors": {...}} for a form.
 
         Without it a 400 from a service call or configuration save says nothing
         about what was wrong. The text is bounded, single-line and never
@@ -490,6 +510,9 @@ class HomeAssistantRestClient:
         except (OSError, HTTPException, UnicodeDecodeError, ValueError):
             return ""
         message = data.get("message") if isinstance(data, dict) else None
+        errors = data.get("errors") if isinstance(data, dict) else None
+        if isinstance(errors, dict):
+            message = ", ".join(f"{name}: {problem}" for name, problem in errors.items())
         if not isinstance(message, str):
             return ""
         message = " ".join(message.split())[:300].rstrip(".")
