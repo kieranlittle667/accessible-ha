@@ -94,10 +94,11 @@ class ActionField:
                 self.values.append(value)
                 choices.append(str(option.get("label") or value) if isinstance(option, dict) else str(option))
         required = ", required" if info.get("required") else ""
+        name = f" ({name})" if name else ""
 
         def add(control_label: str, make: Callable[[], wx.Window]) -> wx.Window:
             # The label has to be made first, as Windows names a control after the one before it.
-            sizer.Add(wx.StaticText(parent, label=f"{control_label}{required} ({name}):"), 0, wx.TOP, 6)
+            sizer.Add(wx.StaticText(parent, label=f"{control_label}{required}{name}:"), 0, wx.TOP, 6)
             control = make()
             control.SetName(f"{control_label}{required}")
             sizer.Add(control, 0, wx.TOP | wx.EXPAND, 4)
@@ -110,7 +111,8 @@ class ActionField:
             self.control = add(f"{label} content ID, such as a web address", lambda: wx.TextCtrl(parent))
             self.media_type = add(f"{label} content type, such as music or video/mp4", lambda: wx.TextCtrl(parent))
         else:
-            self.control = add(label, lambda: wx.TextCtrl(parent))
+            style = wx.TE_PASSWORD if kind == "text" and options.get("type") == "password" else 0
+            self.control = add(label, lambda: wx.TextCtrl(parent, style=style))
 
     def value(self) -> object:
         """What to send, or None to leave the field out."""

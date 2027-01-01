@@ -162,6 +162,12 @@ When accessible-ha first connects, it lists any repairs and Home Assistant updat
 
 Select an item to read its details, or press Enter to go to it. Repairs open in the Administration centre and updates open in the Updates view. Press Escape to close the summary.
 
+You can deal with a repair without leaving the summary:
+
+- **Fix** starts Home Assistant's own fix, if it has one. See [Repairs](#repairs).
+- **Ignore** hides the repair in Home Assistant too, and takes it off the list.
+- **More information** opens the repair's guide in your web browser, if it has one.
+
 Ignored repairs aren't included. Choose what is in Settings.
 
 ## Administration centre
@@ -173,14 +179,32 @@ The connected administration centre provides:
 - **Dashboards:** view and edit supported JSON configuration. YAML dashboards are read-only.
 - **Automations and scripts:** create, edit, run, enable or disable and delete where supported; view automation traces.
 - **Notifications:** review and dismiss persistent notifications.
-- **Repairs:** read each repair's description, severity and integration. Choose **Ignore** to move one to the end of the list and leave it out of the startup summary, or **Stop ignoring** to bring it back. Fixing one still has to be done in Home Assistant.
+- **Repairs:** read each repair's description, severity and integration, and fix or ignore it. See [Repairs](#repairs).
 - **Integrations with problems:** see which integrations aren't working and the reason, if Home Assistant gives one. Choose **Reload** to try one again. If it can't be reloaded, restart Home Assistant. Integrations you've disabled aren't listed.
 - **Low batteries:** see which batteries are at or below the level chosen in Settings, lowest first. Batteries that only report being low come last. Entities hidden in Home Assistant aren't listed.
 - **Maintenance:** see which entities are unavailable, grouped by integration. Entities the integration hasn't supplied since Home Assistant started are listed separately, as it may have failed to load or they may no longer exist.
 - **System information:** inspect server information.
-- **Logs:** review warnings and the Home Assistant log.
+- **Logs:** review warnings and the Home Assistant log. Select **Warnings and errors** and choose **Clear warnings** to empty the list in Home Assistant. It can't remove them one at a time. The full log isn't changed.
 
 Configuration editing uses JSON rather than a visual editor. You can't add, remove or configure integrations or add-ons here. Administrative changes affect the real server; check the selected item before confirming.
+
+### Repairs
+
+Select a repair and read its details, which say whether Home Assistant has a fix for it.
+
+To fix one:
+
+1. Choose **Fix**. Some fixes finish straight away.
+2. Read what the fix does in **Details**. If there's more than one, pick it in **Choose a fix**.
+3. Fill in any fields, then press the button after them, usually **Submit**. Some fixes have several steps.
+
+You'll hear whether it worked. Press Escape to cancel a fix before submitting it. A few can only be finished on Home Assistant's own Repairs page, and the app says so.
+
+If there's no automatic fix, follow the description, or choose **More information** to open its guide in your web browser. Not every repair has a guide.
+
+Choose **Ignore** to move a repair to the end of the list and leave it out of the startup summary. It's also ignored in Home Assistant. Choose **Stop ignoring** to bring it back.
+
+Fixing and ignoring repairs need a Home Assistant administrator account.
 
 ## Developer tools
 

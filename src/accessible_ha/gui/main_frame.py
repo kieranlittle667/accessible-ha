@@ -1474,7 +1474,7 @@ class MainFrame(wx.Frame):
                 UPDATE_OFFER_RETRY_MS, self._show_startup_summary, controller, rows
             )
             return
-        dialog = StartupSummaryDialog(self, rows)
+        dialog = StartupSummaryDialog(self, rows, controller.client)
         chosen = dialog.selected_row() if dialog.ShowModal() == wx.ID_OPEN else None
         dialog.Destroy()
         if chosen is None:

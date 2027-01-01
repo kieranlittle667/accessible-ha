@@ -43,6 +43,7 @@ def config_entry(entry_id, domain, title, state, **values):
 
 
 class Client(DummyClient):
+    connection = ConnectionSettings.create("https://ha.example")
     entity_platforms = {"light.hall": "hue", "light.shed": "hue", "sensor.power": "mqtt"}
 
     def __init__(self, *args, **kwargs):
